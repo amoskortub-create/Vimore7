@@ -767,7 +767,7 @@ export function LiveViewerScreen({
   initialServerUrl,
   initialSnapshot,
   initialBeautyFilter = 'none',
-  initialLowBandwidth = false,
+  initialLowBandwidth = true,
   onExit,
 }: LiveViewerScreenProps) {
   const { currentUser } = usePosts();
@@ -794,7 +794,9 @@ export function LiveViewerScreen({
 
   const leftOnceRef = useRef(false);
   const myUserId = currentUser?.$id || '';
-  const lowBandwidth = Boolean(initialLowBandwidth || initialLive.low_bandwidth_mode || tier === 'lite');
+  const lowBandwidth = Boolean(
+    tier === 'lite' || (initialLive.low_bandwidth_mode ?? initialLowBandwidth)
+  );
   const myGuest = guests.find((g) => g.user_id === myUserId && g.status === 'ACTIVE') || null;
   const shouldPublishAudio = Boolean(myGuest && !myGuest.is_muted);
   const shouldPublishVideo = Boolean(myGuest && myGuest.slot_type === 'video');
@@ -926,12 +928,13 @@ export function LiveViewerScreen({
           adaptiveStream: true,
           dynacast: true,
           videoCaptureDefaults: {
-            resolution: lowBandwidth ? VideoPresets.h360.resolution : VideoPresets.h540.resolution,
+            resolution: VideoPresets.h360.resolution,
           },
           publishDefaults: {
+            simulcast: false,
             videoEncoding: {
-              maxBitrate: lowBandwidth ? 250_000 : 450_000,
-              maxFramerate: lowBandwidth ? 15 : 20,
+              maxBitrate: lowBandwidth ? 200_000 : 380_000,
+              maxFramerate: 15,
             },
           },
         }}

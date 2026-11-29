@@ -68,8 +68,8 @@ export function GoLiveModal() {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<string>(LIVE_CATEGORIES[0]);
   const [description, setDescription] = useState('');
-  const [saveReplay, setSaveReplay] = useState(() => tier !== 'lite');
-  const [lowBandwidth, setLowBandwidth] = useState(tier === 'lite');
+  const [saveReplay, setSaveReplay] = useState(false);
+  const [lowBandwidth, setLowBandwidth] = useState(true);
   const [beautyFilter, setBeautyFilter] = useState<string>('none');
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreview, setCoverPreview] = useState<string>('');
@@ -87,7 +87,9 @@ export function GoLiveModal() {
   const handoffClaimedRef = useRef(false);
 
   useEffect(() => {
-    setLowBandwidth(tier === 'lite');
+    if (tier === 'lite') {
+      setLowBandwidth(true);
+    }
   }, [tier]);
 
   const stopPreviewStream = useCallback(() => {

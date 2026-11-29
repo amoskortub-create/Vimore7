@@ -15,7 +15,7 @@ export default function LiveRoomClient({ username }: { username: string }) {
   const searchParams = useSearchParams();
   const { currentUser, isLoading: authLoading } = usePosts();
 
-  const liveIdParam = searchParams.get('liveId') || '';
+  const liveIdParam = searchParams?.get('liveId') || '';
   const [joinData, setJoinData] = useState<{
     live: any;
     token: string;

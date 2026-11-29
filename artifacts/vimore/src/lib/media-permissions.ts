@@ -76,15 +76,15 @@ export async function requestMediaPermissionsAndStream(options: {
       ? preferPortraitHd
         ? {
             facingMode,
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-            frameRate: { ideal: 24, max: 24 },
+            width: { ideal: 480 },
+            height: { ideal: 360 },
+            frameRate: { ideal: 15, max: 18 },
           }
         : {
             facingMode,
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-            frameRate: { ideal: 20, max: 24 },
+            width: { ideal: 480 },
+            height: { ideal: 360 },
+            frameRate: { ideal: 15, max: 18 },
           }
       : false,
     audio: audio
@@ -133,12 +133,16 @@ export async function requestMediaPermissionsAndStream(options: {
           message: 'Camera track did not start. Close any other app using the camera and tap Retry.',
         };
       }
-      // Force natural 1.00x zoom if device camera supports zoom constraints
+      // Force natural 1.00x zoom (never digitally zoomed in) if device camera exposes zoom capabilities
       try {
         const caps = vTrack.getCapabilities?.() as { zoom?: { min?: number; max?: number } } | undefined;
         if (caps?.zoom && typeof caps.zoom.min === 'number') {
           const naturalZoom = Math.max(caps.zoom.min, Math.min(caps.zoom.max ?? 1, 1));
-          await vTrack.applyConstraints({ advanced: [{ zoom: naturalZoom } as MediaTrackConstraintSet] });
+          try {
+            await vTrack.applyConstraints({ zoom: naturalZoom } as MediaTrackConstraints);
+          } catch {
+            await vTrack.applyConstraints({ advanced: [{ zoom: naturalZoom } as MediaTrackConstraintSet] });
+          }
         }
       } catch {
         // Ignore on browsers that don't expose zoom constraints

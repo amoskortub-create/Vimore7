@@ -240,9 +240,10 @@ function HostRoomInner({
           await localParticipant.publishTrack(lkVideo, {
             source: Track.Source.Camera,
             name: 'host-camera',
+            simulcast: false,
             videoEncoding: {
-              maxBitrate: lowBandwidth ? 280_000 : 550_000,
-              maxFramerate: lowBandwidth ? 15 : 24,
+              maxBitrate: lowBandwidth ? 220_000 : 420_000,
+              maxFramerate: lowBandwidth ? 15 : 20,
             },
           });
           if (!cancelled) {
@@ -1062,7 +1063,7 @@ export function LiveHostScreen({
   initialServerUrl,
   initialSnapshot,
   initialBeautyFilter = 'none',
-  initialLowBandwidth = false,
+  initialLowBandwidth = true,
   onExit,
 }: LiveHostScreenProps) {
   const { tier } = useNetwork();
@@ -1085,7 +1086,7 @@ export function LiveHostScreen({
   const [beautyFilter, setBeautyFilter] = useState(initialBeautyFilter);
   const [faceSticker, setFaceSticker] = useState('none');
   const [lowBandwidth, setLowBandwidth] = useState(
-    Boolean(initialLowBandwidth || initialLive.low_bandwidth_mode || tier === 'lite')
+    Boolean(tier === 'lite' || (initialLive.low_bandwidth_mode ?? initialLowBandwidth))
   );
   const [endedSummary, setEndedSummary] = useState<LiveEndAnalytics | null>(null);
   const recordedChunksRef = useRef<RecordedChunk[]>([]);
@@ -1289,12 +1290,13 @@ export function LiveHostScreen({
           adaptiveStream: true,
           dynacast: true,
           videoCaptureDefaults: {
-            resolution: lowBandwidth ? VideoPresets.h360.resolution : VideoPresets.h540.resolution,
+            resolution: VideoPresets.h360.resolution,
           },
           publishDefaults: {
+            simulcast: false,
             videoEncoding: {
-              maxBitrate: lowBandwidth ? 280_000 : 550_000,
-              maxFramerate: lowBandwidth ? 15 : 24,
+              maxBitrate: lowBandwidth ? 220_000 : 420_000,
+              maxFramerate: lowBandwidth ? 15 : 20,
             },
           },
         }}

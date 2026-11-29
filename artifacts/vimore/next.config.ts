@@ -65,8 +65,8 @@ const nextConfig: NextConfig = {
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           // Enforce HTTPS for 2 years, including subdomains
           { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
-          // Disable sensitive browser APIs that the app does not need globally
-          { key: 'Permissions-Policy', value: 'camera=(self), microphone=(self), geolocation=(self), payment=(), usb=(), magnetometer=(), gyroscope=()' },
+          // Allow camera/mic delegation for Web, APK WebView, and preview frames
+          { key: 'Permissions-Policy', value: 'camera=*, microphone=*, geolocation=(self), payment=(), usb=(), magnetometer=(), gyroscope=()' },
           // Allow cross-origin embedding of assets (needed for PWA/fonts)
           { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
           // Isolate browsing context from other origins

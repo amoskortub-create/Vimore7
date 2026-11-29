@@ -1,8 +1,4 @@
 {
-  "app/admin/_client.tsx -> @/lib/upload": {
-    "id": "app/admin/_client.tsx -> @/lib/upload",
-    "files": []
-  },
   "components/layout/deferred-global-ui.tsx -> @/components/ad/ad-portal": {
     "id": "components/layout/deferred-global-ui.tsx -> @/components/ad/ad-portal",
     "files": [
@@ -93,6 +89,12 @@
       "static/chunks/_app-pages-browser_src_components_layout_video-viewer-portal_tsx.js"
     ]
   },
+  "components/layout/deferred-global-ui.tsx -> @/components/live/GoLiveModal": {
+    "id": "components/layout/deferred-global-ui.tsx -> @/components/live/GoLiveModal",
+    "files": [
+      "static/chunks/_app-pages-browser_src_components_live_GoLiveModal_tsx.js"
+    ]
+  },
   "components/layout/deferred-global-ui.tsx -> @/components/music/album-detail": {
     "id": "components/layout/deferred-global-ui.tsx -> @/components/music/album-detail",
     "files": [
@@ -181,6 +183,12 @@
     "id": "lib/marketplace.ts -> ./upload",
     "files": [
       "static/chunks/_app-pages-browser_src_lib_upload_ts.js"
+    ]
+  },
+  "lib/media-permissions.ts -> @capacitor/camera": {
+    "id": "lib/media-permissions.ts -> @capacitor/camera",
+    "files": [
+      "static/chunks/_app-pages-browser_node_modules_bun_capacitor_camera_8_2_7_1d2841335984e9f5_node_modules_capa-de89c8.js"
     ]
   }
 }

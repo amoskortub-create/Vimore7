@@ -2,10 +2,12 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import Link from "next/link";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
-import { Plus, CheckCircle2 } from "lucide-react";
+import { Plus, CheckCircle2, Eye, Radio } from "lucide-react";
 import { usePosts } from "@/context/PostContext";
+import { useLive } from "@/context/LiveContext";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { isMediaUrl } from "@/lib/appwrite";
@@ -18,6 +20,7 @@ interface StoriesProps {
 
 export function Stories({ onOpenCreate }: StoriesProps) {
   const { stories, setActiveStoryIndex, currentUser, triggerHaptic, settings } = usePosts();
+  const { activeLives } = useLive();
   const { tier } = useNetwork();
 
   /**
@@ -74,6 +77,54 @@ export function Stories({ onOpenCreate }: StoriesProps) {
               <span className="text-[10px] font-black uppercase tracking-widest mt-2">Create</span>
             </div>
           </div>
+
+          {/* Active LIVE Creators - Pinned at the FRONT of Story Tray */}
+          {activeLives.map((live) => (
+            <Link
+              key={`live-story-${live.$id}`}
+              href={`/live/${encodeURIComponent(live.host_username)}`}
+              onClick={() => triggerHaptic(10)}
+              className="relative w-28 h-48 rounded-2xl overflow-hidden shrink-0 border-2 border-rose-500 cursor-pointer group shadow-lg shadow-rose-500/20 transition-all hover:scale-[1.02]"
+            >
+              {isMediaUrl(live.cover_url || live.host_avatar) ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={getAdaptivePreview(live.cover_url || live.host_avatar, 'thumb', tier) || live.cover_url || live.host_avatar}
+                  alt={live.host_name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover transition-transform group-hover:scale-110"
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-br from-rose-600 to-purple-800" />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent to-black/75" />
+
+              <div className="absolute top-2 left-2">
+                <div className="relative">
+                  <div className="absolute -inset-1 rounded-full border-2 border-rose-500 animate-ping opacity-75" />
+                  <Avatar className="h-9 w-9 border-2 border-rose-500 shadow-lg relative">
+                    <AvatarImage src={isMediaUrl(live.host_avatar) ? (getAdaptivePreview(live.host_avatar, 'avatar', tier) || live.host_avatar) : undefined} />
+                    <AvatarFallback>{live.host_name?.[0] || 'V'}</AvatarFallback>
+                  </Avatar>
+                </div>
+              </div>
+
+              <div className="absolute top-2 right-2 flex items-center gap-0.5 rounded-full bg-black/60 px-1.5 py-0.5 text-[8px] font-bold text-white backdrop-blur-sm">
+                <Eye className="h-2.5 w-2.5 text-rose-400" />
+                {live.viewer_count || 0}
+              </div>
+
+              <div className="absolute bottom-2 left-2 right-2 flex flex-col items-center gap-1">
+                <p className="text-[10px] font-bold text-white truncate w-full text-center drop-shadow-md">
+                  {live.host_name}
+                </p>
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-white shadow">
+                  <Radio className="h-2.5 w-2.5 animate-pulse" />
+                  LIVE
+                </span>
+              </div>
+            </Link>
+          ))}
 
           {/* Stories Rail - Sorted with current user first */}
           {sortedStories.map(({ story, index }) => {

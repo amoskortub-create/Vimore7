@@ -44,7 +44,8 @@ import {
   Plus,
   ExternalLink,
   Tag,
-  LinkIcon
+  LinkIcon,
+  Radio
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -64,6 +65,7 @@ import Image from "next/image";
 import { Input } from "@/components/ui/input";
 import { aiSuggestCaptionsFromImagesAction } from "@/app/actions/ai";
 import { usePosts } from "@/context/PostContext";
+import { useLive } from "@/context/LiveContext";
 import { useFeedSignal } from "@/context/FeedSignalContext";
 import { useReelUpload } from "@/context/ReelUploadContext";
 import { useMusic } from "@/context/MusicContext";
@@ -138,6 +140,7 @@ const VIDEO_SIZE_LIMIT = 50 * 1024 * 1024; // 50MB in bytes
 export function CreatePostModal({ children, sharedPost, initialContent, onOpen }: CreatePostModalProps) {
   const router = useRouter();
   const { addPost, currentUser, connections, settings, isFollowing, triggerHaptic, uploadMedia } = usePosts();
+  const { openGoLiveFlow } = useLive();
   const { setUploadProgress } = useFeedSignal();
   const { openCaptureStudio } = useMusic();
   const { startUpload: startReelUpload } = useReelUpload();
@@ -999,6 +1002,21 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
             </button>
             <button onClick={() => reelVideoInputRef.current?.click()} disabled={isPollOpen || mediaType === 'video' || !!stagedReelFile} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
               <div className="flex items-center gap-4"><Video className="h-6 w-6 text-red-500" /><span className="text-base font-medium">Create Reel</span><span className="text-[10px] text-muted-foreground font-bold ml-auto">Upload Video</span></div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(15);
+                setIsOpen(false);
+                void openGoLiveFlow();
+              }}
+              className="w-full flex items-center justify-between p-4 transition-colors hover:bg-rose-500/10"
+            >
+              <div className="flex items-center gap-4">
+                <Radio className="h-6 w-6 text-rose-500 animate-pulse" />
+                <span className="text-base font-bold text-rose-600 dark:text-rose-400">Go LIVE</span>
+              </div>
+              <span className="text-[10px] text-rose-500 font-black uppercase tracking-widest">Stream</span>
             </button>
             <button onClick={() => toggleAction('poll')} disabled={selectedMedia.length > 0 || selectedTheme.id !== "none" || isCompressing} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
               <div className="flex items-center gap-4"><ListTodo className="h-6 w-6 text-purple-500" /><span className="text-base font-medium">Create Poll</span></div>

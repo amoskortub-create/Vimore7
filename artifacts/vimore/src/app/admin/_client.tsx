@@ -94,7 +94,8 @@ import {
   GanttChart,
   Undo2,
   Share2,
-  Medal
+  Medal,
+  Radio
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -152,8 +153,9 @@ import {
 import { AdminTicketTab } from "@/components/tickets/AdminTicketTab";
 import { AdminCheckTicketTab } from "@/components/tickets/AdminCheckTicketTab";
 import { SecurityEventsTab } from "@/components/admin/SecurityEventsTab";
+import { AdminLiveTab } from "@/components/admin/AdminLiveTab";
 
-type AdminTab = "economy" | "oversight" | "safety" | "campaigns" | "resolution" | "logs" | "staff" | "users" | "broadcast" | "tickets" | "check_ticket" | "treasury" | "referrals" | "knowledge" | "sync" | "verifications" | "security" | "active_users" | "cleanup";
+type AdminTab = "economy" | "oversight" | "safety" | "campaigns" | "resolution" | "logs" | "staff" | "users" | "broadcast" | "tickets" | "check_ticket" | "treasury" | "referrals" | "knowledge" | "sync" | "verifications" | "security" | "active_users" | "cleanup" | "live";
 
 interface TreasurySnapshot {
   totalUsers: number;
@@ -488,10 +490,10 @@ export default function AdminDashboard() {
   }, [allUsers]);
 
   const availableTabs = useMemo(() => {
-    if (isSuper) return ["economy", "oversight", "treasury", "referrals", "safety", "users", "broadcast", "campaigns", "tickets", "check_ticket", "resolution", "verifications", "logs", "staff", "knowledge", "active_users", "cleanup", "sync", "security"] as AdminTab[];
+    if (isSuper) return ["economy", "oversight", "treasury", "referrals", "safety", "live", "users", "broadcast", "campaigns", "tickets", "check_ticket", "resolution", "verifications", "logs", "staff", "knowledge", "active_users", "cleanup", "sync", "security"] as AdminTab[];
     const tabs: AdminTab[] = ["logs"];
     if (isFinancial) tabs.push("economy", "treasury");
-    if (isModerator) tabs.push("safety", "users", "campaigns", "resolution", "tickets", "check_ticket", "security", "cleanup");
+    if (isModerator) tabs.push("safety", "live", "users", "campaigns", "resolution", "tickets", "check_ticket", "security", "cleanup");
     return tabs;
   }, [isSuper, isFinancial, isModerator]);
 
@@ -958,6 +960,7 @@ export default function AdminDashboard() {
     security: { label: "Security", icon: ShieldAlert },
     active_users: { label: "Active Users", icon: Activity },
     cleanup: { label: "Cleanup", icon: RotateCcw },
+    live: { label: "LIVE Studio", icon: Radio },
   };
 
   const handleCcLogin = async (e: React.FormEvent) => {
@@ -4205,6 +4208,11 @@ export default function AdminDashboard() {
           {/* ── SECURITY EVENTS TAB ── */}
           {activeTab === 'security' && (
             <SecurityEventsTab />
+          )}
+
+          {/* ── LIVE STUDIO TAB ── */}
+          {activeTab === 'live' && (
+            <AdminLiveTab />
           )}
         </div>
       </main>

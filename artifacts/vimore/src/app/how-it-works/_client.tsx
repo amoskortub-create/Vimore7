@@ -38,9 +38,9 @@ const FEATURES = [
     label: "Creator Economy",
     title: "Earning as a Creator",
     points: [
-      { icon: TrendingUp, text: "You keep 80% of everything you earn. ViMore takes 20% platform fees." },
+      { icon: TrendingUp, text: "You keep 80% of everything you earn (Gifts, Locked Posts, Locked Music, Subscriptions, LIVE). ViMore takes 20% platform fees." },
       { icon: Gem, text: "Withdraw your Credits to real money via Orange Money or MTN MoMo." },
-      { icon: ShieldCheck, text: "Every payout is reviewed by our AI audit system for security." },
+      { icon: ShieldCheck, text: "Every payout is reviewed by our admin & AI audit system for security." },
     ],
   },
   {
@@ -60,7 +60,7 @@ const FEATURES = [
     label: "Music",
     title: "Music & Audio",
     points: [
-      { icon: Music2, text: "Upload and publish your own tracks, albums, and playlists." },
+      { icon: Music2, text: "Upload and publish your own tracks, albums, and playlists — and lock tracks for Credit unlocks (80% to artist)." },
       { icon: Zap, text: "Set a 10-second audio intro that plays when people visit your profile." },
       { icon: Star, text: "Download tracks to listen offline — no data needed after the first play." },
     ],
@@ -152,7 +152,7 @@ export default function HowItWorks() {
       {/* ── Currency Quick-Look (overlaps hero) ── */}
       <div className="relative z-20 -mt-6 px-5 mb-8">
         <div className="bg-white dark:bg-[#161616] rounded-[2rem] shadow-xl shadow-black/10 border border-black/5 dark:border-white/5 p-5">
-          <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest mb-4">3 Currencies</p>
+          <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest mb-4">2 Currencies</p>
           <div className="space-y-3">
             {CURRENCIES.map(c => (
               <div key={c.name} className={cn("flex items-center gap-3 p-3 rounded-xl border", c.bg, c.border)}>

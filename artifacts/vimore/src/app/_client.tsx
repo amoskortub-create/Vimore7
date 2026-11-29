@@ -27,6 +27,7 @@ import { listAllStores, isStoreBoosted, getStoreLogoUrl } from "@/lib/stores";
 import { cached } from "@/lib/client-cache";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
+import { LiveFollowerBanner, LiveHomeCarousel } from "@/components/live/LivePreviewWidgets";
 
 function seededShuffle<T>(arr: T[], seed: number): T[] {
   const result = [...arr];
@@ -598,6 +599,8 @@ export default function Home() {
         </aside>
 
         <main className="flex flex-col gap-4 w-full max-w-[680px] mx-auto">
+          <LiveFollowerBanner />
+          <LiveHomeCarousel />
           <Stories onOpenCreate={() => setIsStoryModalOpen(true)} />
 
           <div className="flex items-center gap-1.5 bg-white/80 dark:bg-card/80 backdrop-blur-md p-1 rounded-2xl border border-border/50 w-fit mx-auto shadow-sm">

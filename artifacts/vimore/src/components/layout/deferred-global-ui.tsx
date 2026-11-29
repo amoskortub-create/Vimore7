@@ -51,6 +51,10 @@ const GiftHub = dynamic(
   () => import("@/components/post/gift-hub").then((m) => m.GiftHub),
   { ssr: false }
 );
+const GoLiveModal = dynamic(
+  () => import("@/components/live/GoLiveModal").then((m) => m.GoLiveModal),
+  { ssr: false }
+);
 const SwUpdateNotifier = dynamic(
   () => import("@/components/layout/sw-update-notifier").then((m) => m.SwUpdateNotifier),
   { ssr: false }
@@ -133,6 +137,7 @@ export function DeferredGlobalPortals() {
       <SearchPortal />
       <CommentHub />
       <GiftHub />
+      <GoLiveModal />
       {currentUser && <ReelUploadBanner />}
     </>
   );

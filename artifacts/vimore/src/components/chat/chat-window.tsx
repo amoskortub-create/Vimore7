@@ -59,6 +59,7 @@ import { useToast } from "@/hooks/use-toast";
 import Image from "next/image";
 import Link from "next/link";
 import { useCall } from "@/context/CallContext";
+import { requestMediaPermissionsAndStream } from "@/lib/media-permissions";
 import { Phone, Video } from "lucide-react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -106,7 +107,28 @@ export function ChatWindow({ contact, onBack }: ChatWindowProps) {
     username: (contact as Connection).username,
     avatar: (contact as Connection).avatar,
   } : null;
-  const handleStartCall = (type: "audio" | "video") => {
+  const handleStartCall = async (type: "audio" | "video") => {
+    const perm = await requestMediaPermissionsAndStream({
+      audio: true,
+      video: type === "video",
+      facingMode: "user",
+      preferPortraitHd: false,
+    });
+    if (perm.ok) {
+      perm.stream.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {}
+      });
+    } else {
+      toast({
+        variant: "destructive",
+        title: "Permission Required",
+        description: perm.message,
+      });
+      return;
+    }
+
     if (isCluster) {
       const participants = ((contact as Cluster).members || [])
         .filter((member) => member.$id !== currentUser?.$id)

@@ -2,13 +2,14 @@
 "use client";
 
 import { LiteLink as Link } from "@/components/ui/lite-link";
-import { Search, Plus, Menu, Bell, MessageCircle } from "lucide-react";
+import { Search, Plus, Menu, Bell, MessageCircle, Radio } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { CreatePostModal } from "@/components/post/create-post-modal";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useNotifications } from "@/context/NotificationContext";
 import { usePosts } from "@/context/PostContext";
+import { useLive } from "@/context/LiveContext";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { useTranslation } from "@/context/LanguageContext";
@@ -27,6 +28,7 @@ const PulseBadge = ({ count }: { count: number }) => {
 export function Header() {
   const { unreadCount = 0, categoryPulses = { MESSAGES: 0, HOME: 0, FRIENDS: 0, MUSIC: 0, ADMIN: 0 }, clearPulse } = useNotifications();
   const { setSearchOpen, currentUser = { name: "Guest", avatar: "" }, settings } = usePosts();
+  const { activeLives, openGoLiveFlow } = useLive();
   const { t } = useTranslation();
   const { tier } = useNetwork();
 
@@ -54,6 +56,31 @@ export function Header() {
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2">
+        {activeLives.length > 0 && (
+          <Link href="/live" className="relative group">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="rounded-full bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 font-black text-[10px] uppercase tracking-wider px-2.5 h-9 gap-1.5"
+            >
+              <span className="h-2 w-2 rounded-full bg-rose-500 animate-ping" />
+              <span className="hidden xs:inline">LIVE</span>
+              <span>{activeLives.length}</span>
+            </Button>
+          </Link>
+        )}
+
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => void openGoLiveFlow()}
+          title="Go LIVE"
+          aria-label="Go LIVE"
+          className="rounded-full bg-rose-500/10 text-rose-600 hover:bg-rose-500/20"
+        >
+          <Radio className="h-5 w-5" />
+        </Button>
+
         <CreatePostModal>
           <Button variant="ghost" size="icon" className="rounded-full bg-secondary/50">
             <Plus className="h-5 w-5" />

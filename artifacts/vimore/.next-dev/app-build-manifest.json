@@ -1,5 +1,10 @@
 {
   "pages": {
+    "/api/[...path]/route": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/api/[...path]/route.js"
+    ],
     "/layout": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
@@ -16,40 +21,30 @@
       "static/chunks/main-app.js",
       "static/chunks/app/loading.js"
     ],
-    "/admin/loading": [
+    "/live/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/admin/loading.js"
+      "static/chunks/app/live/page.js"
     ],
-    "/admin/page": [
+    "/intelligent/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/admin/page.js"
+      "static/chunks/app/intelligent/page.js"
     ],
-    "/admin/shield/page": [
+    "/how-it-works/layout": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/admin/shield/page.js"
+      "static/chunks/app/how-it-works/layout.js"
     ],
-    "/admin/financial-audit/page": [
+    "/how-it-works/loading": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/admin/financial-audit/page.js"
+      "static/chunks/app/how-it-works/loading.js"
     ],
-    "/admin/financial-monitor/page": [
+    "/how-it-works/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/admin/financial-monitor/page.js"
-    ],
-    "/admin/system/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/admin/system/page.js"
-    ],
-    "/api/admin/[...path]/route": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/api/admin/[...path]/route.js"
+      "static/chunks/app/how-it-works/page.js"
     ]
   }
 }

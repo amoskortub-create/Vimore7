@@ -38,10 +38,13 @@ import {
   ShoppingBag,
   Film,
   Ban,
+  Radio,
 } from "lucide-react";
 import { UserListings } from "@/components/marketplace/UserListings";
 import Link from "next/link";
 import { usePosts, User, Post } from "@/context/PostContext";
+import { useLive } from "@/context/LiveContext";
+import { LiveProfileCoverOverlay } from "@/components/live/LivePreviewWidgets";
 import { useNotifications } from "@/context/NotificationContext";
 import { aiTranslatePostAction } from "@/app/actions/ai";
 import Image from "next/image";
@@ -78,6 +81,7 @@ import { useTranslation } from "@/context/LanguageContext";
 
 export default function UserProfilePage({ username }: { username: string }) {
   const { currentUser, connections, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, confirmFriendRequest, cancelFriendRequest, unfriendUser, isSubscribed, subscribeToCreator, cancelSubscription, fetchProfileByUsername, fetchProfilePosts, settings, followerUsernames, friendUsernames, sendMessageRequest, blockedUsernames, blockUser, unblockUser } = usePosts();
+  const { getLiveForUserId, getLiveForUsername } = useLive();
   const { currentTrack, isExpanded, triggerHaptic } = useMusic();
   const { tier } = useNetwork();
   const { addSignal } = useNotifications();
@@ -373,6 +377,8 @@ export default function UserProfilePage({ username }: { username: string }) {
     variant = "default";
   }
 
+  const activeLive = getLiveForUserId(displayUser.$id) || getLiveForUsername(displayUser.username);
+
   return (
     <div className="min-h-screen bg-[#F0F2F5] dark:bg-background flex justify-center">
       <div className="max-w-[1440px] w-full grid grid-cols-1 md:grid-cols-[280px_1fr] lg:grid-cols-[280px_1fr_360px] gap-8 px-0 md:px-4">
@@ -408,9 +414,25 @@ export default function UserProfilePage({ username }: { username: string }) {
           <div className="relative">
             <div className="relative h-48 sm:h-64 bg-gradient-to-r from-primary/20 via-accent/10 to-primary/20 overflow-hidden">
               {settings.isFreeMode ? <div className="absolute inset-0 bg-secondary/20 flex items-center justify-center"><EyeOff className="h-10 w-10 text-muted-foreground/20" /></div> : displayUser.cover ? <Image src={displayUser.cover} alt="Cover" fill className="object-cover dark:brightness-75" /> : <div className="absolute inset-0 flex items-center justify-center opacity-10"><img src="/icon.svg" alt="ViMore" className="h-24 w-24" /></div>}
+              {activeLive && <LiveProfileCoverOverlay live={activeLive} />}
             </div>
             <div className="px-4 pb-4">
-              <div className="relative inline-block -mt-16 sm:-mt-24 ml-0 sm:ml-2"><Avatar className="w-32 h-32 sm:w-44 sm:h-44 border-4 border-white dark:border-card shadow-xl ring-2 ring-primary/5"><AvatarImage src={displayUser.avatar} /><AvatarFallback>{displayUser.name[0]}</AvatarFallback></Avatar></div>
+              <div className="relative inline-block -mt-16 sm:-mt-24 ml-0 sm:ml-2 z-30">
+                <Avatar className={cn(
+                  "w-32 h-32 sm:w-44 sm:h-44 border-4 border-white dark:border-card shadow-xl",
+                  activeLive ? "ring-4 ring-rose-500 animate-pulse" : "ring-2 ring-primary/5"
+                )}>
+                  <AvatarImage src={displayUser.avatar} /><AvatarFallback>{displayUser.name[0]}</AvatarFallback>
+                </Avatar>
+                {activeLive && (
+                  <Link
+                    href={`/live/${encodeURIComponent(activeLive.host_username)}`}
+                    className="absolute -bottom-2 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-0.5 text-[10px] font-black uppercase tracking-widest text-white shadow-lg"
+                  >
+                    <Radio className="h-3 w-3 animate-pulse" /> LIVE
+                  </Link>
+                )}
+              </div>
               <div className="mt-2 space-y-1 px-1">
                 <div className="flex items-center flex-wrap justify-between gap-4">
                   <div className="flex flex-col">

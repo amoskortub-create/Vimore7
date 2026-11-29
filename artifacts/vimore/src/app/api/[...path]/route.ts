@@ -72,6 +72,23 @@ import * as MonetizationOrangeMoneyAccount from '@/server/api-impl/root/monetiza
 import * as MonetizationSubscribe from '@/server/api-impl/root/monetization/subscribe';
 import * as MonetizationUnlockPost from '@/server/api-impl/root/monetization/unlock-post';
 import * as MonetizationEarningsSummary from '@/server/api-impl/root/monetization/earnings-summary';
+import * as LiveActive from '@/server/api-impl/root/live/active';
+import * as LiveEligibility from '@/server/api-impl/root/live/eligibility';
+import * as LiveState from '@/server/api-impl/root/live/state';
+import * as LiveStart from '@/server/api-impl/root/live/start';
+import * as LiveJoin from '@/server/api-impl/root/live/join';
+import * as LiveLeave from '@/server/api-impl/root/live/leave';
+import * as LiveEnd from '@/server/api-impl/root/live/end';
+import * as LiveReplay from '@/server/api-impl/root/live/replay';
+import * as LiveRequestJoin from '@/server/api-impl/root/live/request-join';
+import * as LiveAcceptGuest from '@/server/api-impl/root/live/accept-guest';
+import * as LiveGuestControl from '@/server/api-impl/root/live/guest-control';
+import * as LiveGift from '@/server/api-impl/root/live/gift';
+import * as LiveComment from '@/server/api-impl/root/live/comment';
+import * as LiveHeart from '@/server/api-impl/root/live/heart';
+import * as LivePoll from '@/server/api-impl/root/live/poll';
+import * as LivePk from '@/server/api-impl/root/live/pk';
+import * as LiveModerate from '@/server/api-impl/root/live/moderate';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -152,6 +169,29 @@ const ROUTES: Record<string, Handler> = {
   'monetization/subscribe': MonetizationSubscribe,
   'monetization/unlock-post': MonetizationUnlockPost,
   'monetization/earnings-summary': MonetizationEarningsSummary,
+  'live/active': LiveActive,
+  'live/eligibility': LiveEligibility,
+  'live/state': LiveState,
+  'live/start': LiveStart,
+  'live/start_live': LiveStart,
+  'live/join': LiveJoin,
+  'live/join_live': LiveJoin,
+  'live/leave': LiveLeave,
+  'live/end': LiveEnd,
+  'live/end_live': LiveEnd,
+  'live/replay': LiveReplay,
+  'live/request-join': LiveRequestJoin,
+  'live/request_join': LiveRequestJoin,
+  'live/accept-guest': LiveAcceptGuest,
+  'live/accept_guest': LiveAcceptGuest,
+  'live/guest-control': LiveGuestControl,
+  'live/gift': LiveGift,
+  'live/send_gift_in_live': LiveGift,
+  'live/comment': LiveComment,
+  'live/heart': LiveHeart,
+  'live/poll': LivePoll,
+  'live/pk': LivePk,
+  'live/moderate': LiveModerate,
 };
 
 async function dispatch(req: NextRequest, method: string, ctx: { params: Promise<{ path: string[] }> }) {

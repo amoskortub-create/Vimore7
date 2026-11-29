@@ -330,7 +330,7 @@ interface PostContextType {
   setSelectedVideoUrl: (url: string | null) => void;
   openCommentHub: (postId: string) => void;
   closeCommentHub: () => void;
-  openGiftHub: (user: User) => void;
+  openGiftHub: (user: User, liveContext?: { liveId: string; onSuccess?: (result: any) => void }) => void;
   closeGiftHub: () => void;
   setActiveStoryIndex: (index: number | null) => void;
   triggerHaptic: (intensity?: number) => void;
@@ -368,7 +368,7 @@ interface PostContextType {
   recordWithdrawal: (node: any) => Promise<void>;
   processWithdrawal: (id: string, status: 'APPROVED' | 'REJECTED', adminMessage?: string, proofImageUrl?: string) => Promise<void>;
   verifyUser: (cost: number, currency: 'DIAMOND' | 'STAR') => Promise<void>;
-  processGiftTransaction: (cost: number, itemMeta?: 'GOLD' | 'DIAMOND' | { itemId?: string; itemName?: string }) => Promise<void>;
+  processGiftTransaction: (cost: number, itemMeta?: 'GOLD' | 'DIAMOND' | { itemId?: string; itemName?: string; giftEmoji?: string }) => Promise<void>;
   unlockPost: (postId: string, cost: number) => Promise<void>;
   subscribeToCreator: (username: string, cost: number) => Promise<void>;
   cancelSubscription: (username: string) => Promise<void>;
@@ -855,6 +855,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
   const [activeStoryIndex, setActiveStoryIndexState] = useState<number | null>(null);
   const [isGiftHubOpen, setIsGiftHubOpenState] = useState(false);
   const [targetUserForGift, setTargetUserForGiftState] = useState<User | null>(null);
+  const [liveGiftContext, setLiveGiftContextState] = useState<{ liveId: string; onSuccess?: (result: any) => void } | null>(null);
   const [activeCommentPostId, setActiveCommentPostIdState] = useState<string | null>(null);
   const [pendingTransaction, setPendingTransactionState] = useState<any>(null);
   const [mutedUserNames, setMutedUserNames] = useState<string[]>([]);
@@ -3833,7 +3834,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
 
   const processGiftTransaction = useCallback(async (
     cost: number,
-    itemMeta?: 'GOLD' | 'DIAMOND' | { itemId?: string; itemName?: string }
+    itemMeta?: 'GOLD' | 'DIAMOND' | { itemId?: string; itemName?: string; giftEmoji?: string }
   ) => {
     if (!currentUser) throw new Error("Not logged in");
     if (!targetUserForGift) throw new Error("No recipient selected");
@@ -3846,16 +3847,23 @@ export function PostProvider({ children }: { children: ReactNode }) {
       prev ? { ...prev, diamondBalance: optimisticBal, creditBalance: optimisticBal } : null
     );
 
-    const payload: Record<string, any> = {
-      recipientId: targetUserForGift.$id,
-      amount: cost,
-    };
+    const payload: Record<string, any> = liveGiftContext?.liveId
+      ? {
+          liveId: liveGiftContext.liveId,
+          amount: cost,
+        }
+      : {
+          recipientId: targetUserForGift.$id,
+          amount: cost,
+        };
     if (itemMeta && typeof itemMeta === 'object') {
       if (itemMeta.itemId) payload.itemId = itemMeta.itemId;
       if (itemMeta.itemName) payload.itemName = itemMeta.itemName;
+      if (itemMeta.giftEmoji) payload.giftEmoji = itemMeta.giftEmoji;
     }
 
-    const res = await authFetch('/api/transaction/gift', {
+    const endpoint = liveGiftContext?.liveId ? '/api/live/gift' : '/api/transaction/gift';
+    const res = await authFetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -3879,11 +3887,14 @@ export function PostProvider({ children }: { children: ReactNode }) {
           : null
       );
     }
+    if (liveGiftContext?.onSuccess) {
+      liveGiftContext.onSuccess(data);
+    }
     toast({
       title: "Gift sent!",
       description: `${data.creatorShare ?? ''} Credits sent to creator · ${data.platformFee ?? ''} Credits platform fee`,
     });
-  }, [currentUser, targetUserForGift, toast]);
+  }, [currentUser, targetUserForGift, liveGiftContext, toast]);
 
   const verifyUser = useCallback(async (cost: number, currency: 'DIAMOND' | 'STAR') => {
     if (!currentUser) return;
@@ -4932,8 +4943,15 @@ export function PostProvider({ children }: { children: ReactNode }) {
     setSelectedVideoUrl: setSelectedVideoUrlState,
     openCommentHub: (id: string) => { setActiveCommentPostIdState(id); fetchComments(id); clearStreamedComments(); },
     closeCommentHub: () => setActiveCommentPostIdState(null),
-    openGiftHub: (u: User) => { setTargetUserForGiftState(u); setIsGiftHubOpenState(true); },
-    closeGiftHub: () => setIsGiftHubOpenState(false),
+    openGiftHub: (u: User, liveContext?: { liveId: string; onSuccess?: (result: any) => void }) => {
+      setTargetUserForGiftState(u);
+      setLiveGiftContextState(liveContext ?? null);
+      setIsGiftHubOpenState(true);
+    },
+    closeGiftHub: () => {
+      setIsGiftHubOpenState(false);
+      setLiveGiftContextState(null);
+    },
     setActiveStoryIndex: setActiveStoryIndexState,
     triggerHaptic,
     isPostLiked: (id: string) => likedPostIds.has(id),

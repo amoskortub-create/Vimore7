@@ -35,6 +35,8 @@ import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { Input } from "@/components/ui/input";
 import { cn, saveFileToDevice } from "@/lib/utils";
 import { usePosts } from "@/context/PostContext";
+import { useLive, type LiveStreamDoc } from "@/context/LiveContext";
+import { LiveReelsCard } from "@/components/live/LivePreviewWidgets";
 import { useMusic } from "@/context/MusicContext";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/context/LanguageContext";
@@ -45,6 +47,8 @@ type ReelFeedItem = Post & {
   campaignTitle?: string;
   actionUrl?: string;
   actionLabel?: string;
+  isLiveCard?: boolean;
+  live?: LiveStreamDoc;
 };
 
 const EFFECT_FILTERS: Record<string, { filter: string; special?: 'mirror' | 'vignette' }> = {
@@ -722,6 +726,19 @@ const ReelItem = memo(function ReelItem({
   const fmt = (n: number) => (n >= 1000000 ? `${(n / 1000000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : n.toString());
   const posterUrl = getAdaptivePreview(reel.image, 'fullscreen', netTier) || reel.image || undefined;
 
+  if (reel.isLiveCard && reel.live) {
+    return (
+      <div
+        ref={combinedContainerRef}
+        data-index={index}
+        className="relative w-full flex-shrink-0 snap-start bg-black overflow-hidden"
+        style={{ height: "100svh" }}
+      >
+        <LiveReelsCard live={reel.live} />
+      </div>
+    );
+  }
+
   return (
     <div
       ref={combinedContainerRef}
@@ -1035,6 +1052,7 @@ const ReelItem = memo(function ReelItem({
 
 export default function ReelsPage() {
   const { currentUser, campaigns, posts, openCommentHub, fetchComments, followingUsernames, followingUserIds, isOffline, fetchReels, postCountOverrides } = usePosts();
+  const { activeLives } = useLive();
   const { tier: pageTier } = useNetwork();
 
   const [cachedReels] = useState<Post[]>(() => loadCache<Post>(OFFLINE_KEYS.REELS));
@@ -1211,12 +1229,40 @@ export default function ReelsPage() {
       seed + 20
     ) as ReelFeedItem[];
 
-    if (videoCampaigns.length === 0 && boostedReels.length === 0) return forYouSorted as ReelFeedItem[];
+    const liveCards: ReelFeedItem[] = activeLives.map((live) => ({
+      $id: `live-card-${live.$id}`,
+      user: {
+        $id: live.host_id,
+        name: live.host_name,
+        username: live.host_username,
+        avatar: live.host_avatar,
+        isVerified: live.host_verified,
+      },
+      content: live.title,
+      time: 'LIVE',
+      likes: live.total_likes || 0,
+      unlikes: 0,
+      comments: 0,
+      shares: 0,
+      views: live.viewer_count || 0,
+      isLiveCard: true,
+      live,
+    } as unknown as ReelFeedItem));
+
+    if (videoCampaigns.length === 0 && boostedReels.length === 0 && liveCards.length === 0) {
+      return forYouSorted as ReelFeedItem[];
+    }
 
     const result: ReelFeedItem[] = [];
-    let reelIdx = 0, campIdx = 0, boostedIdx = 0, countSinceLast = 0;
+    let reelIdx = 0, campIdx = 0, boostedIdx = 0, liveIdx = 0, countSinceLast = 0;
 
-    for (let i = 0; i < 2 && reelIdx < forYouSorted.length; i++) {
+    if (forYouSorted.length > 0) {
+      result.push(forYouSorted[reelIdx++] as ReelFeedItem);
+    }
+    if (liveCards.length > 0) {
+      result.push(liveCards[liveIdx++ % liveCards.length]);
+    }
+    if (reelIdx < forYouSorted.length) {
       result.push(forYouSorted[reelIdx++] as ReelFeedItem);
     }
     if (reelIdx > 0 && videoCampaigns.length > 0) {
@@ -1228,14 +1274,20 @@ export default function ReelsPage() {
       result.push(forYouSorted[reelIdx++] as ReelFeedItem);
       countSinceLast++;
       step++;
+      if (liveCards.length > 1 && countSinceLast >= 3) {
+        result.push(liveCards[liveIdx++ % liveCards.length]);
+      }
       if (countSinceLast >= 2 && ((seed + step) % 5 === 0)) {
         countSinceLast = 0;
         if (videoCampaigns.length > 0) result.push(videoCampaigns[campIdx++ % videoCampaigns.length]);
         if (boostedReels.length > 0) { result.push(boostedReels[boostedIdx % boostedReels.length]); boostedIdx++; }
       }
     }
+    if (forYouSorted.length === 0 && liveCards.length > 0) {
+      result.push(...liveCards);
+    }
     return result;
-  }, [forYouSorted, campaigns, posts]);
+  }, [forYouSorted, campaigns, posts, activeLives]);
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [visibleWindowIndices, setVisibleWindowIndices] = useState<Set<number>>(() => new Set([0, 1]));

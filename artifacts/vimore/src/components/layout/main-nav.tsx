@@ -3,11 +3,12 @@
 
 import { LiteLink as Link } from "@/components/ui/lite-link";
 import { usePathname } from "next/navigation";
-import { Home, User, MessageCircle, PlusSquare, Compass, Menu, Music2, Bell, Activity, Film, Megaphone, Sparkles, Ticket, Building2, ShoppingBag, Code2, Bot, ShieldAlert } from "lucide-react";
+import { Home, User, MessageCircle, PlusSquare, Compass, Menu, Music2, Bell, Activity, Film, Megaphone, Sparkles, Ticket, Building2, ShoppingBag, Code2, Bot, ShieldAlert, Radio } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useNotifications, PulseCategory } from "@/context/NotificationContext";
 import { usePosts } from "@/context/PostContext";
+import { useLive } from "@/context/LiveContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { useAdminAlerts } from "@/context/AdminAlertsContext";
 
@@ -24,6 +25,7 @@ export function MainNav() {
   const pathname = usePathname();
   const { unreadCount, categoryPulses, clearPulse, unreadMessageCount } = useNotifications();
   const { settings, currentUser } = usePosts();
+  const { activeLives, openGoLiveFlow } = useLive();
   const { t } = useTranslation();
   const { totalAdminAlerts, resetEconomyBadge, resetTicketsBadge } = useAdminAlerts();
 
@@ -31,6 +33,7 @@ export function MainNav() {
 
   const navItems: { icon: any; label: string; href: string; badge?: number; category?: PulseCategory; isHidden?: boolean }[] = [
     { icon: Home, label: t('nav_home'), href: "/", category: "HOME" },
+    { icon: Radio, label: "ViMore LIVE", href: "/live", badge: activeLives.length > 0 ? activeLives.length : undefined },
     { icon: Compass, label: t('nav_explore'), href: "/explore" },
     { icon: Ticket, label: "Tickets", href: "/tickets" },
     { icon: ShoppingBag, label: "Marketplace", href: "/marketplace" },
@@ -101,7 +104,15 @@ export function MainNav() {
           );
         })}
         
-        <div className="pt-4">
+        <div className="pt-4 space-y-2">
+          <Button
+            type="button"
+            onClick={() => void openGoLiveFlow()}
+            className="w-full rounded-2xl py-5 gap-2 font-black italic uppercase tracking-tighter text-base bg-gradient-to-r from-rose-600 to-pink-600 hover:opacity-95 text-white shadow-xl shadow-rose-500/20 transition-all hover:scale-[1.02] active:scale-[0.98]"
+          >
+            <Radio className="w-5 h-5 animate-pulse" />
+            <span>Go LIVE</span>
+          </Button>
           <Button className="w-full rounded-2xl py-6 gap-2 font-black italic uppercase tracking-tighter text-lg bg-accent hover:bg-accent/90 shadow-xl shadow-accent/20 transition-all hover:scale-[1.02] active:scale-[0.98]">
             <PlusSquare className="w-6 h-6" />
             <span>{t('action_post')}</span>

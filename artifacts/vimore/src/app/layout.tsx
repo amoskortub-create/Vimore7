@@ -4,6 +4,7 @@ export const maxDuration = 30;
 import './globals.css';
 import { Toaster } from "@/components/ui/toaster";
 import { PostProvider } from "@/context/PostContext";
+import { LiveProvider } from "@/context/LiveContext";
 import { CallProvider } from "@/context/CallContext";
 import { MusicProvider } from "@/context/MusicContext";
 import { NotificationProvider } from "@/context/NotificationContext";
@@ -237,6 +238,7 @@ export default function RootLayout({
           <FeedSignalProvider>
             <AdminAlertsProvider>
               <PostProvider>
+                <LiveProvider>
                 <CallProvider>
                 <LanguageProvider>
                   <NotificationProvider>
@@ -259,6 +261,7 @@ export default function RootLayout({
                   </NotificationProvider>
                 </LanguageProvider>
                 </CallProvider>
+                </LiveProvider>
               </PostProvider>
             </AdminAlertsProvider>
           </FeedSignalProvider>

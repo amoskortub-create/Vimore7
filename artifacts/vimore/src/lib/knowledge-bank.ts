@@ -7,7 +7,9 @@ const COLLECTION = 'ai_knowledge_bank';
 const SIMILARITY_THRESHOLD = 0.50;
 const MAX_FETCH = 100;
 const MIN_ANSWER_LENGTH = 80;
-const LEGACY_ECONOMY_TERMS = /\b(?:diamonds?|gold|stars?|GD|liberian dollars?|90\s*%|10\s*%|2\s*[–-]\s*50\s*credits?|5\s*[–-]\s*20\s*credits?|20\s*credits?(?:\s*\/\s*mo(?:nth)?|\s+per\s+month))\b/i;
+const LEGACY_ECONOMY_TERMS = /\b(?:diamonds?|gold|GD|90\s*%|10\s*%|2\s*[–-]\s*50\s*credits?|5\s*[–-]\s*20\s*credits?|20\s*credits?(?:\s*\/\s*mo(?:nth)?|\s+per\s+month))\b/i;
+const KB_VIMORE_CUTOFF_ISO = '2026-11-29T10:30:00.000Z';
+const VIMORE_REFRESHED_CATEGORIES = new Set(['economy', 'live', 'content', 'platform', 'music', 'referral']);
 
 const STOP_WORDS = new Set([
   'a','an','the','is','are','was','were','be','been','being','have','has','had',
@@ -53,7 +55,8 @@ export function extractKeywords(text: string): string[] {
 
 export function detectCategory(text: string): string {
   const t = text.toLowerCase();
-  if (/credit|ld\b|liberian dollar|withdraw|earn|currency|payment|cash|wallet|balance|tip|gift|reward|transaction|fee|subscription|verification|boost/.test(t)) return 'economy';
+  if (/live stream|go live|pk battle|top gifters|guest stage|mtl rtc|replay clip|\blive\b/.test(t)) return 'live';
+  if (/credit|ld\b|liberian dollar|withdraw|earn|currency|payment|cash|wallet|balance|tip|gift|reward|transaction|fee|subscription|verification|boost|orange money|mtn momo/.test(t)) return 'economy';
   if (/handshake|follow|friend|\bdm\b|direct message|chat|cluster|group|community|vibe stream/.test(t)) return 'social';
   if (/lock|unlock|node|post|reel|vibe|stream|content|video|photo|caption|media|creator/.test(t)) return 'content';
   if (/marketplace|sell|buy|listing|boost|product|item|shop|vendor/.test(t)) return 'marketplace';
@@ -140,6 +143,13 @@ export async function searchKnowledgeBank(question: string): Promise<{ answer: s
         continue;
       }
 
+      if (
+        (doc.is_vimore_specific || VIMORE_REFRESHED_CATEGORIES.has(String(doc.category || ''))) &&
+        (!doc.created_at || String(doc.created_at) < KB_VIMORE_CUTOFF_ISO)
+      ) {
+        continue;
+      }
+
       if (score > bestScore) {
         bestScore = score;
         bestDoc = doc;
@@ -186,7 +196,7 @@ export async function saveToKnowledgeBank(question: string, answer: string): Pro
     const combined = [...new Set([...questionKw, ...answerKw])].slice(0, 30);
 
     const category = detectCategory(question + ' ' + answer);
-    const isViMore = /vimore|credit hub|handshake|cluster|signal|locked content|earnings portal|command core|media tech liberia|verification badge|boost post/i.test(question + ' ' + answer);
+    const isViMore = /vimore|credit hub|handshake|cluster|signal|locked content|locked post|locked music|earnings portal|command core|media tech liberia|verification badge|boost post|pk battle|go live|orange money|mtn momo/i.test(question + ' ' + answer);
 
     const qualityScore = Math.min(1,
       (Math.log10(Math.max(answer.length, 10)) / Math.log10(10000)) * 0.55 +

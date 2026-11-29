@@ -50,10 +50,13 @@ import {
   ShoppingBag,
   BarChart2,
   CheckCircle2,
+  Radio,
 } from "lucide-react";
 import { UserListings } from "@/components/marketplace/UserListings";
 import Link from "next/link";
 import { usePosts, Post } from "@/context/PostContext";
+import { useLive } from "@/context/LiveContext";
+import { LiveProfileCoverOverlay } from "@/components/live/LivePreviewWidgets";
 import Image from "next/image";
 import { cn, dataURLtoFile, parseFollowerCount } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
@@ -115,6 +118,7 @@ function InfoNode({ icon: Icon, label, value, colorClass }: { icon: any, label: 
 
 export default function MyProfilePage() {
   const { currentUser, updateCurrentUser, uploadMedia, triggerHaptic, settings, setSelectedImageUrl, addPost, friendUsernames, followingUsernames, followerUsernames, isLoading, fetchProfilePosts } = usePosts();
+  const { getLiveForUserId, openGoLiveFlow } = useLive();
   const { currentTrack, isExpanded, userSongs, userAlbums, userPlaylists, setTrack, playCollection, isPlaying } = useMusic();
   const { tier } = useNetwork();
   const { toast } = useToast();
@@ -405,6 +409,8 @@ export default function MyProfilePage() {
     return null;
   }
 
+  const activeLive = getLiveForUserId(currentUser.$id);
+
   return (
     <div className="min-h-screen bg-[#F0F2F5] dark:bg-background flex justify-center">
       <div className="max-w-[1440px] w-full grid grid-cols-1 md:grid-cols-[280px_1fr] lg:grid-cols-[280px_1fr_360px] gap-8 px-0 md:px-4">
@@ -430,19 +436,34 @@ export default function MyProfilePage() {
                   </svg>
                 </div>
               )}
-              <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-4">
-                <button onClick={() => coverInputRef.current?.click()} className="bg-white/20 backdrop-blur-md p-3 rounded-full border border-white/30 text-white hover:bg-white/40 transition-all"><Camera className="h-6 w-6" /></button>
-              </div>
+              {activeLive ? (
+                <LiveProfileCoverOverlay live={activeLive} />
+              ) : (
+                <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-4">
+                  <button onClick={() => coverInputRef.current?.click()} className="bg-white/20 backdrop-blur-md p-3 rounded-full border border-white/30 text-white hover:bg-white/40 transition-all"><Camera className="h-6 w-6" /></button>
+                </div>
+              )}
               <input type="file" ref={coverInputRef} className="hidden" accept="image/*" onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; try { const prepared = await optimizeAndBufferImage(file, { maxEdge: 1600, quality: 0.86 }); const reader = new FileReader(); reader.onloadend = () => { setRefiningImage(reader.result as string); setRefiningMode('cover'); setIsRefinementOpen(true); }; reader.readAsDataURL(prepared); } finally { e.target.value = ''; } }} />
             </div>
             
             <div className="px-4 pb-4">
-              <div className="relative inline-block -mt-16 sm:-mt-24 ml-0 sm:ml-2">
+              <div className="relative inline-block -mt-16 sm:-mt-24 ml-0 sm:ml-2 z-30">
                 <div className="relative w-32 h-32 sm:w-44 sm:h-44 group">
-                  <Avatar className="w-full h-full border-4 border-white dark:border-card shadow-xl ring-2 ring-primary/10">
+                  <Avatar className={cn(
+                    "w-full h-full border-4 border-white dark:border-card shadow-xl",
+                    activeLive ? "ring-4 ring-rose-500 animate-pulse" : "ring-2 ring-primary/10"
+                  )}>
                     <AvatarImage src={currentUser.avatar} />
                     <AvatarFallback>JD</AvatarFallback>
                   </Avatar>
+                  {activeLive && (
+                    <Link
+                      href={`/live/${encodeURIComponent(activeLive.host_username)}`}
+                      className="absolute -bottom-2 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-0.5 text-[10px] font-black uppercase tracking-widest text-white shadow-lg"
+                    >
+                      <Radio className="h-3 w-3 animate-pulse" /> LIVE
+                    </Link>
+                  )}
                   <div className="absolute inset-0 bg-black/40 rounded-full opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                     <button onClick={() => avatarInputRef.current?.click()} className="bg-white/20 backdrop-blur-md p-3 rounded-full border border-white/30 text-white hover:bg-white/40 transition-all"><Camera className="h-8 w-8" /></button>
                   </div>
@@ -509,12 +530,20 @@ export default function MyProfilePage() {
                 </div>
                 
                 <div className="mt-3 relative group max-w-2xl"><p className="text-[15px] leading-relaxed text-foreground flex-1">{currentUser.bio}</p></div>
-                <div className="mt-4 flex gap-2">
-                  <Button className="flex-1 w-full rounded-lg gap-2 bg-primary hover:bg-primary/90 h-11 font-bold text-white shadow-lg active:scale-95 transition-all" onClick={() => router.push('/verification')}>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Button className="flex-1 rounded-lg gap-2 bg-primary hover:bg-primary/90 h-11 font-bold text-white shadow-lg active:scale-95 transition-all" onClick={() => router.push('/verification')}>
                     <BadgeCheck className="h-5 w-5" />
                     {currentUser.isVerified ? "Verified" : "Get Verified"}
                   </Button>
                   <Button variant="secondary" className="flex-1 rounded-lg gap-2 h-11 font-bold active:scale-95 transition-all" onClick={() => setIsStoryModalOpen(true)}><Plus className="h-5 w-5" /> Add Story</Button>
+                  <Button
+                    type="button"
+                    className="rounded-lg gap-2 h-11 px-5 font-black uppercase tracking-wider bg-gradient-to-r from-rose-600 to-pink-600 text-white shadow-lg active:scale-95 transition-all"
+                    onClick={() => activeLive ? router.push(`/live/${encodeURIComponent(activeLive.host_username)}`) : void openGoLiveFlow()}
+                  >
+                    <Radio className="h-4 w-4 animate-pulse" />
+                    {activeLive ? "Manage LIVE" : "Go LIVE"}
+                  </Button>
                 </div>
                 <Button
                   variant="outline"

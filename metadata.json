@@ -1,0 +1,8 @@
+{
+  "name": "ViMore",
+  "description": "Experience ViMore, Liberia's premier social marketplace, creator hub, live streaming, and messaging app by Media Tech Liberia.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}

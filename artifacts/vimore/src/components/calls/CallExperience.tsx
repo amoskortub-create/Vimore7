@@ -10,12 +10,14 @@ import {
   LiveKitRoom,
   RoomAudioRenderer,
   VideoTrack,
+  isTrackReference,
   useLocalParticipant,
   useParticipants,
   useConnectionState,
   useTracks,
 } from "@livekit/components-react";
 import { ConnectionState, Track } from "livekit-client";
+import { requestMediaPermissionsAndStream } from "@/lib/media-permissions";
 import {
   Camera,
   Mic,
@@ -61,8 +63,8 @@ function LiveCallControls({
   peer,
   title,
   startedAt,
-  cameraError,
-  onCameraError,
+  mediaError,
+  onMediaError,
   onEnd,
   onInvite,
 }: {
@@ -71,8 +73,8 @@ function LiveCallControls({
   peer: CallPeer;
   title: string;
   startedAt?: string;
-  cameraError: string | null;
-  onCameraError: (message: string | null) => void;
+  mediaError: string | null;
+  onMediaError: (message: string | null) => void;
   onEnd: () => void;
   onInvite: () => void;
 }) {
@@ -82,14 +84,72 @@ function LiveCallControls({
   const roomConnected = useConnectionState() === ConnectionState.Connected;
   const [elapsed, setElapsed] = useState(0);
   const startedAtMs = useRef(startedAt ? Date.parse(startedAt) || Date.now() : Date.now());
+
+  const requestAndEnableMedia = useCallback(async (enableVideo: boolean) => {
+    const result = await requestMediaPermissionsAndStream({
+      audio: true,
+      video: enableVideo,
+      facingMode: "user",
+      preferPortraitHd: false,
+    });
+    if (!result.ok) {
+      onMediaError(result.message);
+      return;
+    }
+    // Release probe stream so LiveKit acquires cleanly with permission granted
+    result.stream.getTracks().forEach((t) => {
+      try {
+        t.stop();
+      } catch {}
+    });
+    try {
+      await localParticipant.setMicrophoneEnabled(true);
+      if (enableVideo) {
+        await localParticipant.setCameraEnabled(true);
+      }
+      onMediaError(null);
+    } catch {
+      onMediaError("Could not start microphone/camera track. Tap Allow Permission to retry.");
+    }
+  }, [localParticipant, onMediaError]);
+
+  const toggleMic = useCallback(async () => {
+    try {
+      if (!isMicrophoneEnabled) {
+        await requestAndEnableMedia(false);
+      } else {
+        await localParticipant.setMicrophoneEnabled(false);
+      }
+    } catch {
+      onMediaError("Microphone permission is needed for calls. Tap Allow Permission to enable it.");
+    }
+  }, [isMicrophoneEnabled, localParticipant, onMediaError, requestAndEnableMedia]);
+
   const toggleCamera = useCallback(async () => {
     try {
+      if (!isCameraEnabled) {
+        const result = await requestMediaPermissionsAndStream({
+          audio: false,
+          video: true,
+          facingMode: "user",
+          preferPortraitHd: false,
+        });
+        if (!result.ok) {
+          onMediaError(result.message);
+          return;
+        }
+        result.stream.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {}
+        });
+      }
       await localParticipant.setCameraEnabled(!isCameraEnabled);
-      onCameraError(null);
+      onMediaError(null);
     } catch {
-      onCameraError("ViMore could not access your camera. Allow camera access in your browser settings, then retry.");
+      onMediaError("ViMore could not access your camera. Allow camera access, then tap Retry.");
     }
-  }, [isCameraEnabled, localParticipant, onCameraError]);
+  }, [isCameraEnabled, localParticipant, onMediaError]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - startedAtMs.current) / 1000)), 1000);
@@ -97,8 +157,9 @@ function LiveCallControls({
   }, []);
 
   const clock = `${String(Math.floor(elapsed / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
-  const remoteTracks = tracks.filter((track) => track.participant.identity !== localParticipant.identity);
-  const localTrack = tracks.find((track) => track.participant.identity === localParticipant.identity);
+  const validTracks = tracks.filter(isTrackReference);
+  const remoteTracks = validTracks.filter((track) => track.participant.identity !== localParticipant.identity);
+  const localTrack = validTracks.find((track) => track.participant.identity === localParticipant.identity);
 
   return (
     <div className="relative flex min-h-[100dvh] w-full flex-col overflow-hidden bg-[#171322] text-white">
@@ -108,7 +169,7 @@ function LiveCallControls({
           remoteTracks.length > 1 ? "grid-cols-2 auto-rows-fr" : "grid-cols-1",
         )}>
           {remoteTracks.map((trackRef) => (
-            <div key={trackRef.publication?.trackSid || trackRef.participant.identity} className="relative min-h-0 overflow-hidden rounded-xl bg-black/50">
+            <div key={trackRef.publication.trackSid || trackRef.participant.identity} className="relative min-h-0 overflow-hidden rounded-xl bg-black/50">
               <VideoTrack trackRef={trackRef} className="h-full w-full object-cover" />
               <span className="absolute bottom-3 left-3 rounded-full bg-black/45 px-2.5 py-1 text-xs text-white">
                 {trackRef.participant.name || trackRef.participant.identity}
@@ -134,11 +195,15 @@ function LiveCallControls({
         </div>
       </header>
 
-      {type === "video" && cameraError && (
+      {mediaError && (
         <div role="alert" className="relative z-20 mx-4 mt-4 flex items-center justify-between gap-4 rounded-2xl border border-amber-200/30 bg-amber-950/80 px-4 py-3 text-sm text-amber-50">
-          <span>{cameraError}</span>
-          <button type="button" onClick={() => void toggleCamera()} className="shrink-0 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25">
-            Retry camera
+          <span>{mediaError}</span>
+          <button
+            type="button"
+            onClick={() => void requestAndEnableMedia(type === "video")}
+            className="shrink-0 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"
+          >
+            Allow Permission
           </button>
         </div>
       )}
@@ -164,13 +229,13 @@ function LiveCallControls({
         ) : null}
         {type === "video" && localTrack && (
           <div className="absolute bottom-5 right-5 z-10 h-32 w-24 overflow-hidden rounded-2xl border border-white/20 bg-black/40 shadow-xl sm:bottom-8 sm:right-8 sm:h-44 sm:w-32">
-            <VideoTrack trackRef={localTrack} className="h-full w-full object-cover" />
+            <VideoTrack trackRef={localTrack} className="h-full w-full object-cover scale-x-[-1]" />
           </div>
         )}
       </main>
 
       <footer className="relative z-10 flex items-center justify-center gap-3 px-5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:gap-5">
-        <ControlButton label={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"} onClick={() => localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled)} active={!isMicrophoneEnabled}>
+        <ControlButton label={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"} onClick={() => void toggleMic()} active={!isMicrophoneEnabled}>
           {isMicrophoneEnabled ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
         </ControlButton>
         {type === "video" && (
@@ -212,7 +277,7 @@ export function CallExperience() {
   const [showInvite, setShowInvite] = useState(false);
   const [showQuickReplies, setShowQuickReplies] = useState(false);
   const [search, setSearch] = useState("");
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const groupIncomingCall = groupCalls.find((call) =>
@@ -225,7 +290,7 @@ export function CallExperience() {
   const ringingKey = shouldPlayRingtone ? `${ringingCall?.$id || ""}:${outgoingCall?.$id || ""}` : "";
 
   useEffect(() => {
-    setCameraError(null);
+    setMediaError(null);
   }, [activeCall?.call.$id]);
 
   useEffect(() => {
@@ -285,10 +350,18 @@ export function CallExperience() {
             connect
             audio
             video={activeCall.call.type === "video"}
+            options={{
+              adaptiveStream: true,
+              dynacast: true,
+            }}
             onDisconnected={() => undefined}
             onMediaDeviceFailure={(_failure, kind) => {
-              if (activeCall.call.type === "video" && (!kind || kind === "videoinput")) {
-                setCameraError("ViMore can’t access your camera. Allow Camera for this site in your browser and device settings, close other apps using it, then tap Retry camera.");
+              if (kind === "audioinput") {
+                setMediaError("ViMore needs microphone access for this call. Tap Allow Permission to enable your mic.");
+              } else if (activeCall.call.type === "video" && (!kind || kind === "videoinput")) {
+                setMediaError("ViMore can’t access your camera. Tap Allow Permission to enable camera & mic.");
+              } else {
+                setMediaError("ViMore needs microphone & camera permission to continue.");
               }
             }}
             className="h-full w-full"
@@ -300,8 +373,8 @@ export function CallExperience() {
               peer={activeCall.peer}
               title={activeCall.call.groupName || activeCall.peer.name}
               startedAt={activeCall.call.started_at}
-              cameraError={cameraError}
-              onCameraError={setCameraError}
+              mediaError={mediaError}
+              onMediaError={setMediaError}
               onEnd={endActiveCall}
               onInvite={() => setShowInvite(true)}
             />
@@ -364,7 +437,26 @@ export function CallExperience() {
               <Button className="h-12 rounded-full bg-[#ef5c59] text-white hover:bg-[#df4f4c]" onClick={() => void calls.rejectCall(ringingCall)}>
                 <PhoneOff className="mr-2 h-4 w-4" /> Decline
               </Button>
-              <Button className="h-12 rounded-full bg-emerald-500 text-white hover:bg-emerald-600" onClick={() => void (ringingCall.groupId ? calls.joinGroupCall(ringingCall) : calls.acceptCall(ringingCall))}>
+              <Button
+                className="h-12 rounded-full bg-emerald-500 text-white hover:bg-emerald-600"
+                onClick={async () => {
+                  // Trigger browser/APK mic+camera permission prompt right inside Answer user gesture
+                  const perm = await requestMediaPermissionsAndStream({
+                    audio: true,
+                    video: ringingCall.type === "video",
+                    facingMode: "user",
+                    preferPortraitHd: false,
+                  });
+                  if (perm.ok) {
+                    perm.stream.getTracks().forEach((t) => {
+                      try {
+                        t.stop();
+                      } catch {}
+                    });
+                  }
+                  void (ringingCall.groupId ? calls.joinGroupCall(ringingCall) : calls.acceptCall(ringingCall));
+                }}
+              >
                 <Phone className="mr-2 h-4 w-4" /> Answer
               </Button>
             </div>

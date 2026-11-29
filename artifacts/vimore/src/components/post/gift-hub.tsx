@@ -92,6 +92,7 @@ export function GiftHub() {
       await processGiftTransaction(selectedGift.cost, {
         itemId: selectedGift.id,
         itemName: selectedGift.name,
+        giftEmoji: selectedGift.emoji,
       });
       setIsSuccess(true);
       triggerHaptic(100);

@@ -18,13 +18,15 @@ import {
   Play,
   UserPlus,
   Hash,
-  EyeOff
+  EyeOff,
+  Radio
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { usePosts } from "@/context/PostContext";
+import { useLive } from "@/context/LiveContext";
 import { useMusic } from "@/context/MusicContext";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview, adaptiveDebounceMs } from "@/lib/adaptive-media";
@@ -38,6 +40,7 @@ export function SearchPortal() {
   const { tier } = useNetwork();
   const router = useRouter();
   const { isSearchOpen, setSearchOpen, connections, posts, setSelectedPostId, triggerHaptic, settings, searchAllUsers } = usePosts();
+  const { getLiveForUsername } = useLive();
   const { setTrack, globalSongs } = useMusic();
   
   const [query, setQuery] = useState("");
@@ -274,25 +277,60 @@ export function SearchPortal() {
                     <Users className="h-4 w-4" /> Creators
                   </h3>
                   <div className="space-y-3">
-                    {filteredResults.people.map((person) => (
-                      <div 
-                        key={person.username}
-                        onClick={() => handleDeepLink('profile', person.username)}
-                        className="flex items-center justify-between p-4 bg-white/40 dark:bg-white/5 border border-white/20 rounded-2xl hover:bg-secondary/40 transition-all cursor-pointer group"
-                      >
-                        <div className="flex items-center gap-4">
-                          <Avatar className="h-12 w-12 border-2 border-primary/10 group-hover:scale-105 transition-transform">
-                            <AvatarImage src={getAdaptivePreview(person.avatar, 'avatar', tier) || person.avatar} />
-                            <AvatarFallback>{person.name[0]}</AvatarFallback>
-                          </Avatar>
-                          <div className="flex flex-col">
-                            <span className="font-bold text-base">{person.name}</span>
-                            <span className="text-xs text-muted-foreground uppercase font-black tracking-tighter">@{person.username}</span>
+                    {filteredResults.people.map((person) => {
+                      const activeLive = getLiveForUsername(person.username);
+                      return (
+                        <div 
+                          key={person.username}
+                          onClick={() => handleDeepLink('profile', person.username)}
+                          className="flex items-center justify-between p-4 bg-white/40 dark:bg-white/5 border border-white/20 rounded-2xl hover:bg-secondary/40 transition-all cursor-pointer group"
+                        >
+                          <div className="flex items-center gap-4 min-w-0">
+                            <div className="relative shrink-0">
+                              <Avatar className={cn(
+                                "h-12 w-12 border-2 group-hover:scale-105 transition-transform",
+                                activeLive ? "border-rose-500 ring-2 ring-rose-500/40 animate-pulse" : "border-primary/10"
+                              )}>
+                                <AvatarImage src={getAdaptivePreview(person.avatar, 'avatar', tier) || person.avatar} />
+                                <AvatarFallback>{person.name[0]}</AvatarFallback>
+                              </Avatar>
+                              {activeLive && (
+                                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded bg-rose-600 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-white shadow">
+                                  LIVE
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-col min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-base truncate">{person.name}</span>
+                                {activeLive && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-white shrink-0">
+                                    <Radio className="h-2.5 w-2.5 animate-pulse" /> LIVE
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-xs text-muted-foreground uppercase font-black tracking-tighter">@{person.username}</span>
+                            </div>
                           </div>
+                          {activeLive ? (
+                            <Button
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                saveSearch(query);
+                                setSearchOpen(false);
+                                router.push(`/live/${encodeURIComponent(person.username)}`);
+                              }}
+                              className="rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-black uppercase tracking-wider shrink-0"
+                            >
+                              Watch LIVE
+                            </Button>
+                          ) : (
+                            <Button variant="ghost" size="icon" className="rounded-full h-10 w-10 text-primary opacity-0 group-hover:opacity-100 transition-opacity"><ChevronRight className="h-5 w-5" /></Button>
+                          )}
                         </div>
-                        <Button variant="ghost" size="icon" className="rounded-full h-10 w-10 text-primary opacity-0 group-hover:opacity-100 transition-opacity"><ChevronRight className="h-5 w-5" /></Button>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               )}

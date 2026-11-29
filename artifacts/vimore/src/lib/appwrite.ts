@@ -61,6 +61,12 @@ export const COL = {
   MUSIC_UNLOCKS: 'music_unlocks',
   SECURITY_EVENTS: 'security_events',
   USER_ACTIVITY: 'user_activity',
+  LIVES: 'lives',
+  LIVE_GUESTS: 'live_guests',
+  LIVE_REQUESTS: 'live_requests',
+  LIVE_GIFTS: 'live_gifts',
+  LIVE_COMMENTS: 'live_comments',
+  LIVE_SETTINGS: 'live_settings',
 } as const;
 
 export const BUCKET = {

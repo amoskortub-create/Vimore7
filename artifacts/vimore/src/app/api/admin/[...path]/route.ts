@@ -8,6 +8,7 @@ import * as Campaigns from '@/server/api-impl/admin/campaigns';
 import * as Check from '@/server/api-impl/admin/check';
 import * as DashboardData from '@/server/api-impl/admin/dashboard-data';
 import * as FinancialAudit from '@/server/api-impl/admin/financial-audit';
+import * as AdminLive from '@/server/api-impl/admin/live';
 import * as Login from '@/server/api-impl/admin/login';
 import * as ProductsDelete from '@/server/api-impl/admin/products/delete';
 import * as Referrals from '@/server/api-impl/admin/referrals';
@@ -40,6 +41,7 @@ const ROUTES: Record<string, Handler> = {
   'check': Check,
   'dashboard-data': DashboardData,
   'financial-audit': FinancialAudit,
+  'live': AdminLive,
   'login': Login,
   'products/delete': ProductsDelete,
   'referrals': Referrals,

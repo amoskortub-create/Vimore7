@@ -34,13 +34,14 @@ interface AiConversation {
 }
 
 const QUICK_CHIPS = [
-  "How do I earn money on ViMore? 💵",
+  "How do Gifts, Locked Posts & Subscriptions work? 🎁",
+  "How do creators earn & withdraw money? 💵",
+  "How does ViMore LIVE streaming work? 📡",
   "How does the Credit Hub work? 💳",
-  "How do I get verified or boost posts? 🚀",
 ];
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-const LEGACY_ECONOMY_TERMS = /\b(?:diamonds?|gold|stars?|GD)\b/i;
+const LEGACY_ECONOMY_TERMS = /\b(?:diamonds?|gold|GD)\b/i;
 
 function normalizeAssistantBranding(text: string): string {
   return text

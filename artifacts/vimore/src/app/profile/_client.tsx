@@ -93,7 +93,7 @@ import {
   SelectValue 
 } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { client, databases, DATABASE_ID, COL, BUCKET_IMAGES, BUCKET, Query, getFileUrl } from "@/lib/appwrite";
+import { client, databases, DATABASE_ID, COL, BUCKET_IMAGES, BUCKET, Query, getFileUrl, isMediaUrl } from "@/lib/appwrite";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import ProfileLoading from "./loading";
@@ -233,47 +233,89 @@ export default function MyProfilePage() {
     });
   }, [currentUser?.$id, fetchProfilePosts]);
 
-  // Fetch Reels directly from POSTS collection
+  // Fetch Reels directly from POSTS collection + subscribe to realtime updates (e.g., saved LIVE Replays)
   useEffect(() => {
     if (!currentUser?.$id) return;
+    let cancelled = false;
     setIsLoadingReels(true);
-    setReelsPosts([]);
     const fetchReels = async () => {
       try {
-        const res = await databases.listDocuments(DATABASE_ID, COL.POSTS, [
-          Query.equal('user_id', currentUser.$id),
-          Query.or([Query.equal('type', 'reel'), Query.isNotNull('video_id')]),
-          Query.orderDesc('$createdAt'),
-          Query.limit(50),
-        ]);
-        const mapped = res.documents.map((doc: any) => ({
-          $id: doc.$id,
-          $createdAt: doc.$createdAt,
-          user: {
-            $id: doc.user_id,
-            name: currentUser.name || 'Unknown',
-            username: currentUser.username || 'unknown',
-            avatar: currentUser.avatar || '',
-            isVerified: currentUser.isVerified || false,
-          },
-          content: doc.content || '',
-          time: new Date(doc.$createdAt).toLocaleDateString(),
-          likes: doc.likes_count || 0,
-          unlikes: doc.unlikes_count || 0,
-          comments: doc.comments_count || 0,
-          shares: doc.shares_count || 0,
-          views: doc.views_count || 0,
-          videoUrl: doc.type === 'reel' && doc.media_url
-            ? getFileUrl(BUCKET.REEL_MEDIA, doc.media_url)
-            : (doc.video_id ? getFileUrl(BUCKET.POST_MEDIA, doc.video_id) : undefined),
-          type: doc.type,
-        } as Post));
-        setReelsPosts(mapped);
+        let res;
+        try {
+          res = await databases.listDocuments(DATABASE_ID, COL.POSTS, [
+            Query.equal('user_id', currentUser.$id),
+            Query.or([Query.equal('type', 'reel'), Query.isNotNull('video_id')]),
+            Query.orderDesc('$createdAt'),
+            Query.limit(50),
+          ]);
+        } catch {
+          res = await databases.listDocuments(DATABASE_ID, COL.POSTS, [
+            Query.equal('user_id', currentUser.$id),
+            Query.equal('type', 'reel'),
+            Query.orderDesc('$createdAt'),
+            Query.limit(50),
+          ]);
+        }
+        const mapped = res.documents.map((doc: any) => {
+          const reelRaw = doc.media_url || doc.video_id || '';
+          const postVidRaw = doc.video_id || '';
+          return {
+            $id: doc.$id,
+            $createdAt: doc.$createdAt,
+            user: {
+              $id: doc.user_id,
+              name: currentUser.name || 'Unknown',
+              username: currentUser.username || 'unknown',
+              avatar: currentUser.avatar || '',
+              isVerified: currentUser.isVerified || false,
+            },
+            content: doc.content || '',
+            time: new Date(doc.$createdAt).toLocaleDateString(),
+            likes: doc.likes_count || 0,
+            unlikes: doc.unlikes_count || 0,
+            comments: doc.comments_count || 0,
+            shares: doc.shares_count || 0,
+            views: doc.views_count || 0,
+            videoUrl: doc.type === 'reel' && reelRaw
+              ? (isMediaUrl(reelRaw) ? reelRaw : getFileUrl(BUCKET.REEL_MEDIA, reelRaw))
+              : (postVidRaw ? (isMediaUrl(postVidRaw) ? postVidRaw : getFileUrl(BUCKET.POST_MEDIA, postVidRaw)) : undefined),
+            type: doc.type,
+          } as Post;
+        });
+        if (!cancelled) setReelsPosts(mapped);
       } catch { /* non-critical */ }
-      finally { setIsLoadingReels(false); }
+      finally { if (!cancelled) setIsLoadingReels(false); }
     };
-    fetchReels();
-  }, [currentUser?.$id]);
+    void fetchReels();
+
+    const unsubReels = client.subscribe(
+      `databases.${DATABASE_ID}.collections.${COL.POSTS}.documents`,
+      (response) => {
+        const payload = response.payload as any;
+        if (payload?.user_id === currentUser.$id) {
+          void fetchReels();
+          fetchProfilePosts(currentUser.$id, null).then(({ posts, cursor, hasMore }) => {
+            if (!cancelled) {
+              setOwnProfilePosts(posts);
+              setOwnPostsCursor(cursor);
+              setHasMoreOwnPosts(hasMore);
+            }
+          }).catch(() => {});
+        }
+      }
+    );
+
+    const handleFocus = () => {
+      void fetchReels();
+    };
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      cancelled = true;
+      unsubReels();
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [currentUser?.$id, currentUser?.name, currentUser?.username, currentUser?.avatar, currentUser?.isVerified, fetchProfilePosts]);
 
   // Fetch Media posts directly from POSTS collection
   useEffect(() => {

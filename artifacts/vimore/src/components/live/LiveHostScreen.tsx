@@ -120,6 +120,7 @@ function HostRoomInner({
   onRefreshState,
   onEndLive,
   recordedChunksRef,
+  flushRecorderRef,
 }: {
   live: LiveStreamDoc;
   setLive: React.Dispatch<React.SetStateAction<LiveStreamDoc>>;
@@ -148,6 +149,7 @@ function HostRoomInner({
   onRefreshState: () => Promise<void>;
   onEndLive: () => Promise<void>;
   recordedChunksRef: React.MutableRefObject<RecordedChunk[]>;
+  flushRecorderRef: React.MutableRefObject<(() => Promise<void>) | null>;
 }) {
   const { currentUser, triggerHaptic } = usePosts();
   const { toast } = useToast();
@@ -373,17 +375,56 @@ function HostRoomInner({
     }
   }, [camOn, micOn, manualCamOff]);
 
-  // Host replay recorder: delayed start, low bitrate, skipped on Lite/low-RAM devices, and hard-capped at 12 MB RAM
+  // Host local replay recorder: runs locally (0 extra network bandwidth) with ultra-light bitrate & strict RAM cap
+  // so <= 10 min replays ALWAYS save reliably even on Vercel where server webhooks > 4.5 MB hit payload limits.
   useEffect(() => {
-    if (live.save_replay === false || lowBandwidth || !localStream || mediaRecorderRef.current) return;
-    const deviceMem = typeof navigator !== 'undefined'
-      ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
-      : undefined;
-    if (typeof deviceMem === 'number' && deviceMem <= 3) return;
+    if (
+      live.save_replay === false ||
+      !localStream ||
+      typeof MediaRecorder === 'undefined' ||
+      mediaRecorderRef.current
+    ) {
+      return;
+    }
+    const deviceMem =
+      typeof navigator !== 'undefined'
+        ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+        : undefined;
+    if (typeof deviceMem === 'number' && deviceMem <= 1) return;
 
     let cancelled = false;
     let totalRecordedBytes = recordedChunksRef.current.reduce((sum, c) => sum + c.blob.size, 0);
-    const MAX_REPLAY_BYTES = 12 * 1024 * 1024;
+    const isLiteDevice = Boolean(lowBandwidth || (typeof deviceMem === 'number' && deviceMem <= 3));
+    const MAX_REPLAY_BYTES = isLiteDevice ? 10 * 1024 * 1024 : 14 * 1024 * 1024;
+    let stopResolve: (() => void) | null = null;
+
+    flushRecorderRef.current = () =>
+      new Promise<void>((resolve) => {
+        const rec = mediaRecorderRef.current;
+        if (!rec || rec.state === 'inactive') {
+          resolve();
+          return;
+        }
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          stopResolve = null;
+          resolve();
+        };
+        stopResolve = finish;
+        window.setTimeout(finish, 500);
+        try {
+          if (rec.state === 'recording') {
+            try {
+              rec.requestData();
+            } catch {}
+          }
+          rec.stop();
+        } catch {
+          finish();
+        }
+      });
 
     const startTimer = window.setTimeout(() => {
       if (cancelled || mediaRecorderRef.current) return;
@@ -392,12 +433,14 @@ function HostRoomInner({
           ? 'video/webm;codecs=vp8,opus'
           : MediaRecorder.isTypeSupported('video/webm')
           ? 'video/webm'
+          : MediaRecorder.isTypeSupported('video/mp4')
+          ? 'video/mp4'
           : '';
 
         const recorder = new MediaRecorder(localStream, {
           ...(mimeType ? { mimeType } : {}),
-          videoBitsPerSecond: 250_000,
-          audioBitsPerSecond: 48_000,
+          videoBitsPerSecond: isLiteDevice ? 140_000 : 200_000,
+          audioBitsPerSecond: 32_000,
         });
 
         let lastChunkTimeSec = Math.max(0, (Date.now() - streamStartMsRef.current) / 1000);
@@ -410,7 +453,7 @@ function HostRoomInner({
               endSec: nowSec,
             });
             totalRecordedBytes += ev.data.size;
-            // Keep EBML init header (index 0) and drop oldest middle chunks if exceeding 12 MB
+            // Keep initialization header (index 0) and drop oldest middle chunks if exceeding RAM cap
             while (totalRecordedBytes > MAX_REPLAY_BYTES && recordedChunksRef.current.length > 2) {
               const removed = recordedChunksRef.current.splice(1, 1)[0];
               if (removed) totalRecordedBytes -= removed.blob.size;
@@ -418,17 +461,21 @@ function HostRoomInner({
             lastChunkTimeSec = nowSec;
           }
         };
+        recorder.onstop = () => {
+          if (stopResolve) stopResolve();
+        };
 
-        recorder.start(10_000);
+        recorder.start(4_000);
         mediaRecorderRef.current = recorder;
       } catch {
-        // Browser does not support MediaRecorder
+        // Browser does not support MediaRecorder with active tracks
       }
-    }, 3000);
+    }, 1200);
 
     return () => {
       cancelled = true;
       window.clearTimeout(startTimer);
+      flushRecorderRef.current = null;
       try {
         if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
           mediaRecorderRef.current.stop();
@@ -436,7 +483,7 @@ function HostRoomInner({
       } catch {}
       mediaRecorderRef.current = null;
     };
-  }, [live.save_replay, lowBandwidth, localStream, recordedChunksRef]);
+  }, [live.save_replay, lowBandwidth, localStream, recordedChunksRef, flushRecorderRef]);
 
   useEffect(() => {
     commentsEndRef.current?.scrollIntoView({ behavior: 'auto' });
@@ -1171,6 +1218,7 @@ export function LiveHostScreen({
   );
   const [endedSummary, setEndedSummary] = useState<LiveEndAnalytics | null>(null);
   const recordedChunksRef = useRef<RecordedChunk[]>([]);
+  const flushRecorderRef = useRef<(() => Promise<void>) | null>(null);
 
   // Local Host Camera & Mic state — DEFAULT Cam On + Mic On
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -1330,6 +1378,7 @@ export function LiveHostScreen({
 
   const handleEndLive = async () => {
     try {
+      await flushRecorderRef.current?.();
       stopAllLocalTracks();
       const res = await authFetch('/api/live/end', {
         method: 'POST',
@@ -1427,6 +1476,7 @@ export function LiveHostScreen({
           onRefreshState={refreshState}
           onEndLive={handleEndLive}
           recordedChunksRef={recordedChunksRef}
+          flushRecorderRef={flushRecorderRef}
         />
       </LiveKitRoom>
     </div>

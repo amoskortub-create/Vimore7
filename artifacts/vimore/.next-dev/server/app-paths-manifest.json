@@ -1,4 +1,4 @@
 {
-  "/api/[...path]/route": "app/api/[...path]/route.js",
-  "/api/webhooks/recording/route": "app/api/webhooks/recording/route.js"
+  "/api/webhooks/recording/route": "app/api/webhooks/recording/route.js",
+  "/api/[...path]/route": "app/api/[...path]/route.js"
 }

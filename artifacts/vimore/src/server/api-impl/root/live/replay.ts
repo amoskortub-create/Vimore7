@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ID } from 'node-appwrite';
 import { DATABASE_ID, getAdminDatabases, getAdminStorage } from '@/lib/appwrite-server';
 import { BUCKET, COL } from '@/lib/appwrite';
-import { getAuthenticatedProfile } from '@/lib/server-helpers';
+import { createLiveReplayPost } from '@/lib/live-recording';
+import { getAuthenticatedProfile, safeNotify } from '@/lib/server-helpers';
 import { MAX_REPLAY_DURATION_SEC } from '@/lib/live-utils';
 
 export async function POST(req: NextRequest) {
@@ -48,6 +48,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, discarded: true });
     }
 
+    // Idempotency guard: if MTL RTC webhook already saved this replay, clean up duplicate upload & return existing postId
+    if (liveDoc.replay_post_id) {
+      if (videoFileId) {
+        await getAdminStorage().deleteFile(BUCKET.REEL_MEDIA, videoFileId).catch(() => {});
+      }
+      return NextResponse.json({
+        ok: true,
+        alreadySaved: true,
+        postId: String(liveDoc.replay_post_id),
+      });
+    }
+
     if (!videoFileId) {
       return NextResponse.json({ error: 'videoFileId is required to save replay' }, { status: 400 });
     }
@@ -56,38 +68,34 @@ export async function POST(req: NextRequest) {
     const duration = Math.max(1, Math.min(MAX_REPLAY_DURATION_SEC, Math.round(rawDuration || 60)));
     const allowedModes = ['full', 'first_10', 'last_10', 'best_gifts_10'];
     const normalizedMode = allowedModes.includes(clipMode) ? clipMode : 'full';
-    const replayTitle = `[LIVE REPLAY] ${String(liveDoc.title || 'ViMore LIVE').replace(/^\[LIVE REPLAY\]\s*/i, '')}`;
 
-    // Save using strictly verified COL.POSTS attributes so Appwrite never throws attribute errors
-    const postDoc = await db.createDocument(DATABASE_ID, COL.POSTS, ID.unique(), {
-      user_id: session.authUser.$id,
-      type: 'reel',
-      content: replayTitle,
-      media_url: videoFileId,
-      video_id: videoFileId,
-      ...(coverFileId ? { reel_cover_file_id: coverFileId } : {}),
-      duration,
-      likes_count: 0,
-      unlikes_count: 0,
-      comments_count: 0,
-      shares_count: 0,
-      views_count: 0,
-      is_locked: false,
-      is_boosted: false,
-      boost_current_views: 0,
-      comments_disabled: false,
+    const saved = await createLiveReplayPost({
+      db,
+      liveDoc: {
+        ...liveDoc,
+        ...(coverFileId ? { cover_file_id: coverFileId } : {}),
+      },
+      videoFileId,
+      durationSec: duration,
+      clipMode: normalizedMode,
     });
 
-    await db.updateDocument(DATABASE_ID, COL.LIVES, liveId, {
-      replay_clip_mode: normalizedMode,
-      replay_post_id: postDoc.$id,
-    }).catch(() => {});
+    await safeNotify({
+      user_id: String(liveDoc.host_id),
+      from_user_id: 'system',
+      from_user_name: 'ViMore Live',
+      type: 'LIVE',
+      title: 'LIVE Replay Saved',
+      content: `${saved.replayTitle} has been published to your Profile & Reels (${Math.round(saved.duration)}s).`,
+      post_id: saved.postId,
+      action_href: `/profile`,
+    });
 
     return NextResponse.json({
       ok: true,
-      postId: postDoc.$id,
-      replayTitle,
-      duration,
+      postId: saved.postId,
+      replayTitle: saved.replayTitle,
+      duration: saved.duration,
       clipMode: normalizedMode,
     });
   } catch (err: any) {

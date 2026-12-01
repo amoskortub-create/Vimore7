@@ -50,7 +50,7 @@ import { aiTranslatePostAction } from "@/app/actions/ai";
 import Image from "next/image";
 import { cn, parseFollowerCount, isTextForeignToUser } from "@/lib/utils";
 import { CREDIT_LIMITS } from "@/lib/credit-pricing";
-import { client, databases, DATABASE_ID, COL, Query, getFileUrl, BUCKET } from "@/lib/appwrite";
+import { client, databases, DATABASE_ID, COL, Query, getFileUrl, isMediaUrl, BUCKET } from "@/lib/appwrite";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import {
@@ -117,7 +117,7 @@ export default function UserProfilePage({ username }: { username: string }) {
   const [liveFollowing, setLiveFollowing] = useState<number | null>(null);
   const [livePosts, setLivePosts] = useState<number | null>(null);
 
-  const [reelsPosts, setReelsPosts] = useState<{ $id: string; video_id: string; media_url?: string; caption?: string }[]>([]);
+  const [reelsPosts, setReelsPosts] = useState<{ $id: string; video_id?: string; media_url?: string; content?: string; caption?: string }[]>([]);
   const [isLoadingReels, setIsLoadingReels] = useState(false);
   const [directMediaPosts, setDirectMediaPosts] = useState<{ $id: string; image_id?: string; image_ids?: string[] }[]>([]);
   const [isLoadingMedia, setIsLoadingMedia] = useState(false);
@@ -234,15 +234,32 @@ export default function UserProfilePage({ username }: { username: string }) {
     let cancelled = false;
     setIsLoadingReels(true);
     setReelsPosts([]);
-    databases.listDocuments(DATABASE_ID, COL.POSTS, [
-      Query.equal('user_id', displayUser.$id),
-      Query.equal('type', 'reel'),
-      Query.orderDesc('$createdAt'),
-      Query.limit(50),
-    ]).then(res => {
-      if (!cancelled) setReelsPosts(res.documents as any);
-    }).catch(() => {}).finally(() => { if (!cancelled) setIsLoadingReels(false); });
-    return () => { cancelled = true; };
+    const loadUserReels = () => {
+      databases.listDocuments(DATABASE_ID, COL.POSTS, [
+        Query.equal('user_id', displayUser.$id),
+        Query.equal('type', 'reel'),
+        Query.orderDesc('$createdAt'),
+        Query.limit(50),
+      ]).then(res => {
+        if (!cancelled) setReelsPosts(res.documents as any);
+      }).catch(() => {}).finally(() => { if (!cancelled) setIsLoadingReels(false); });
+    };
+    loadUserReels();
+
+    const unsubReels = client.subscribe(
+      `databases.${DATABASE_ID}.collections.${COL.POSTS}.documents`,
+      (response) => {
+        const payload = response.payload as any;
+        if (payload?.user_id === displayUser.$id && payload?.type === 'reel') {
+          loadUserReels();
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubReels();
+    };
   }, [displayUser?.$id]);
 
   useEffect(() => {
@@ -536,13 +553,21 @@ export default function UserProfilePage({ username }: { username: string }) {
                 ) : (
                   <div className="grid grid-cols-3 gap-1">
                     {reelsPosts.map(reel => {
-                      const thumb = reel.video_id ? getFileUrl(BUCKET.REEL_MEDIA, reel.video_id) : null;
+                      const rawMedia = reel.video_id || reel.media_url || '';
+                      const thumb = rawMedia
+                        ? (isMediaUrl(rawMedia) ? rawMedia : getFileUrl(BUCKET.REEL_MEDIA, rawMedia))
+                        : null;
+                      const isLiveReplay = String(reel.content || '').startsWith('[LIVE REPLAY]');
                       return (
-                        <div key={reel.$id} className="aspect-[9/16] relative group overflow-hidden rounded-lg bg-black cursor-pointer">
+                        <Link
+                          key={reel.$id}
+                          href="/reels"
+                          className="aspect-[9/16] relative group overflow-hidden rounded-lg bg-black cursor-pointer block"
+                        >
                           {thumb ? (
                             <video
                               src={`${thumb}#t=0.05`}
-                              className="w-full h-full object-cover opacity-80"
+                              className="w-full h-full object-cover opacity-85 group-hover:scale-105 transition-transform"
                               muted
                               playsInline
                               preload="metadata"
@@ -550,10 +575,20 @@ export default function UserProfilePage({ username }: { username: string }) {
                           ) : (
                             <div className="w-full h-full bg-secondary/30" />
                           )}
-                          <div className="absolute inset-0 bg-black/20 flex items-end p-2">
-                            <Film className="h-4 w-4 text-white/70" />
+                          {isLiveReplay && (
+                            <span className="absolute top-1.5 left-1.5 rounded bg-rose-600/90 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow">
+                              LIVE REPLAY
+                            </span>
+                          )}
+                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent flex items-end justify-between p-2">
+                            <Film className="h-4 w-4 text-white/80 shrink-0" />
+                            {reel.content && (
+                              <span className="ml-1 truncate text-[10px] font-bold text-white/90">
+                                {String(reel.content).replace(/^\[LIVE REPLAY\]\s*/i, '')}
+                              </span>
+                            )}
                           </div>
-                        </div>
+                        </Link>
                       );
                     })}
                   </div>

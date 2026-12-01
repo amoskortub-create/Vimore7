@@ -19,6 +19,7 @@ import { Progress } from '@/components/ui/progress';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { authFetch } from '@/lib/auth-fetch';
 import { uploadLargeViaClient } from '@/lib/upload';
+import Link from 'next/link';
 import { BUCKET, isMediaUrl } from '@/lib/appwrite';
 import { useToast } from '@/hooks/use-toast';
 import { formatLiveClock, MAX_REPLAY_DURATION_SEC, type LiveTopGifter } from '@/lib/live-utils';
@@ -125,6 +126,8 @@ export function LiveEndSummaryModal({
     };
   }, [hasRecording, liveId, saveReplayEnabled, savedPostId]);
 
+  const [autoSaveTriggered, setAutoSaveTriggered] = useState(false);
+
   const extractClipBlob = (mode: ClipChoice | 'full'): { blob: Blob; durationSec: number } | null => {
     if (!recordedChunks.length) return null;
 
@@ -163,23 +166,23 @@ export function LiveEndSummaryModal({
   };
 
   const handleSaveReplay = async () => {
-    if (!saveReplayEnabled || !hasRecording) {
-      onDone();
+    if (!saveReplayEnabled || !hasRecording || isSaving || savedPostId) {
       return;
     }
     setIsSaving(true);
     try {
       const modeToUse: ClipChoice | 'full' = exceeds10Min ? selectedClip : 'full';
       const extracted = extractClipBlob(modeToUse);
-      if (!extracted) {
-        onDone();
+      if (!extracted || extracted.blob.size === 0) {
         return;
       }
 
+      const mimeType = extracted.blob.type || 'video/webm';
+      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
       const file = new File(
         [extracted.blob],
-        `vimore-live-replay-${liveId}.webm`,
-        { type: extracted.blob.type || 'video/webm' }
+        `vimore-live-replay-${liveId}.${ext}`,
+        { type: mimeType }
       );
 
       const fileId = await uploadLargeViaClient(file, BUCKET.REEL_MEDIA, undefined, {
@@ -204,7 +207,7 @@ export function LiveEndSummaryModal({
       setSavedPostId(data.postId);
       toast({
         title: 'LIVE Replay Saved',
-        description: `[LIVE REPLAY] ${title} posted to your Reels (${formatLiveClock(extracted.durationSec)}).`,
+        description: `[LIVE REPLAY] ${title} posted to your Profile & Reels (${formatLiveClock(extracted.durationSec)}).`,
       });
     } catch (err: any) {
       toast({
@@ -216,6 +219,26 @@ export function LiveEndSummaryModal({
       setIsSaving(false);
     }
   };
+
+  // Automatically save <= 10-minute replays as a Reel immediately when the stream ends
+  useEffect(() => {
+    if (
+      !saveReplayEnabled ||
+      savedPostId ||
+      !hasRecording ||
+      exceeds10Min ||
+      autoSaveTriggered ||
+      isSaving
+    ) {
+      return;
+    }
+    setAutoSaveTriggered(true);
+    const timer = window.setTimeout(() => {
+      void handleSaveReplay();
+    }, 600);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveReplayEnabled, savedPostId, hasRecording, exceeds10Min, autoSaveTriggered]);
 
   const handleDiscard = async () => {
     recordedChunks.length = 0;
@@ -311,13 +334,20 @@ export function LiveEndSummaryModal({
         {savedPostId ? (
           <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-center space-y-2">
             <CheckCircle2 className="mx-auto h-7 w-7 text-emerald-400" />
-            <p className="text-sm font-black">Replay Published as Reel!</p>
+            <p className="text-sm font-black">Replay Published to Profile &amp; Reels!</p>
             <p className="text-xs text-white/70">
               Title: [LIVE REPLAY] {title}
             </p>
-            <Button onClick={onDone} className="mt-2 h-11 w-full rounded-xl font-black uppercase">
-              Done
-            </Button>
+            <div className="mt-2 flex gap-2">
+              <Link href="/profile" className="flex-1">
+                <Button variant="outline" className="h-11 w-full rounded-xl border-white/15 bg-white/10 font-bold text-white hover:bg-white/20">
+                  View on Profile
+                </Button>
+              </Link>
+              <Button onClick={onDone} className="h-11 flex-1 rounded-xl font-black uppercase">
+                Done
+              </Button>
+            </div>
           </div>
         ) : !saveReplayEnabled ? (
           <div className="space-y-3">

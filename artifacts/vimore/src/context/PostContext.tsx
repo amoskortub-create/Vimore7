@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   account, databases, client, ID, Query, Models,
   COL, BUCKET, DATABASE_ID,
-  getFileUrl, extractFileId, formatTimeAgo, avatarFallback, toProxyUrl,
+  getFileUrl, isMediaUrl, extractFileId, formatTimeAgo, avatarFallback, toProxyUrl,
 } from '@/lib/appwrite';
 import { BUCKET_STORIES, storage } from '@/lib/appwrite';
 
@@ -606,9 +606,12 @@ function mapDocToPost(doc: Models.Document, authorDoc?: Models.Document): Post {
     views: doc.views_count || 0,
     image: images[0],
     images: images.length > 0 ? images : undefined,
-    videoUrl: isReel && doc.media_url
-      ? getFileUrl(BUCKET.REEL_MEDIA, doc.media_url)
-      : (videoId ? getFileUrl(BUCKET.POST_MEDIA, videoId) : undefined),
+    videoUrl: isReel && (doc.media_url || videoId)
+      ? (() => {
+          const raw = String(doc.media_url || videoId);
+          return isMediaUrl(raw) ? raw : getFileUrl(BUCKET.REEL_MEDIA, raw);
+        })()
+      : (videoId ? (isMediaUrl(videoId) ? videoId : getFileUrl(BUCKET.POST_MEDIA, videoId)) : undefined),
     type: doc.type,
     theme: doc.theme ? (THEME_ID_TO_CLASS[doc.theme] ?? doc.theme) : undefined,
     imageFilter: doc.image_filter,

@@ -8,7 +8,8 @@ const SIMILARITY_THRESHOLD = 0.50;
 const MAX_FETCH = 100;
 const MIN_ANSWER_LENGTH = 80;
 const LEGACY_ECONOMY_TERMS = /\b(?:diamonds?|gold|GD|90\s*%|10\s*%|2\s*[–-]\s*50\s*credits?|5\s*[–-]\s*20\s*credits?|20\s*credits?(?:\s*\/\s*mo(?:nth)?|\s+per\s+month))\b/i;
-const KB_VIMORE_CUTOFF_ISO = '2026-11-29T10:30:00.000Z';
+const NON_ANSWER_CACHE_TERMS = /knowledge base does not contain|my knowledge base|do(?:es)? not (?:contain|have) information|cannot confirm who/i;
+const KB_VIMORE_CUTOFF_ISO = '2026-12-01T21:00:00.000Z';
 const VIMORE_REFRESHED_CATEGORIES = new Set(['economy', 'live', 'content', 'platform', 'music', 'referral']);
 
 const STOP_WORDS = new Set([
@@ -65,7 +66,7 @@ export function detectCategory(text: string): string {
   if (/moderate|report|ban|violat|policy|rule|safe|content shield|suspend/.test(t)) return 'moderation';
   if (/ticket|event|concert|show|venue/.test(t)) return 'events';
   if (/data.lite|bandwidth|slow|connection|offline|compress/.test(t)) return 'connectivity';
-  if (/vimore|media tech|liberia|africa|platform|feature|app|amos|intelligent/.test(t)) return 'platform';
+  if (/vimore|media tech|liberia|africa|platform|feature|app|amos|ebenezer|founder|ceo|president|intelligent/.test(t)) return 'platform';
   if (/math|calculat|algebra|geometry|calculus|equation|formula|number|percentage|fraction|statistic/.test(t)) return 'math';
   if (/science|biology|chemistry|physics|nature|animal|plant|cell|atom|energy|gravity/.test(t)) return 'science';
   if (/history|war|country|nation|president|king|queen|leader|empire|revolution|colonial/.test(t)) return 'history';
@@ -139,7 +140,11 @@ export async function searchKnowledgeBank(question: string): Promise<{ answer: s
       else if ((doc.usage_count || 0) > 3) score *= 1.07;
       score *= (0.6 + (doc.quality_score || 0.5) * 0.4);
 
-      if (LEGACY_ECONOMY_TERMS.test(String(doc.question || '')) || LEGACY_ECONOMY_TERMS.test(String(doc.answer || ''))) {
+      if (
+        LEGACY_ECONOMY_TERMS.test(String(doc.question || '')) ||
+        LEGACY_ECONOMY_TERMS.test(String(doc.answer || '')) ||
+        NON_ANSWER_CACHE_TERMS.test(String(doc.answer || ''))
+      ) {
         continue;
       }
 
@@ -188,7 +193,7 @@ export async function saveToKnowledgeBank(question: string, answer: string): Pro
   if (!process.env.APPWRITE_API_KEY) return;
   if (!question?.trim() || question.trim().length < 8) return;
   if (!answer || answer.length < MIN_ANSWER_LENGTH) return;
-  if (LEGACY_ECONOMY_TERMS.test(question) || LEGACY_ECONOMY_TERMS.test(answer)) return;
+  if (LEGACY_ECONOMY_TERMS.test(question) || LEGACY_ECONOMY_TERMS.test(answer) || NON_ANSWER_CACHE_TERMS.test(answer)) return;
 
   try {
     const questionKw = extractKeywords(question);
@@ -196,7 +201,7 @@ export async function saveToKnowledgeBank(question: string, answer: string): Pro
     const combined = [...new Set([...questionKw, ...answerKw])].slice(0, 30);
 
     const category = detectCategory(question + ' ' + answer);
-    const isViMore = /vimore|credit hub|handshake|cluster|signal|locked content|locked post|locked music|earnings portal|command core|media tech liberia|verification badge|boost post|pk battle|go live|orange money|mtn momo/i.test(question + ' ' + answer);
+    const isViMore = /vimore|credit hub|handshake|cluster|signal|locked content|locked post|locked music|earnings portal|command core|media tech liberia|amos|ebenezer|verification badge|boost post|pk battle|go live|orange money|mtn momo/i.test(question + ' ' + answer);
 
     const qualityScore = Math.min(1,
       (Math.log10(Math.max(answer.length, 10)) / Math.log10(10000)) * 0.55 +

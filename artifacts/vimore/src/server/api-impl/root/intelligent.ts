@@ -46,10 +46,18 @@ Answer clearly, concisely, and accurately. Never reference deprecated currencies
 - Interactive Features: Real-time viewer count, live chat, floating hearts, Polls, Q&A stickers, Gift celebration bursts, Top 3 Gifters leaderboard, and chat moderation (pin comments, mute/block viewers, slow mode, profanity filter).
 - Multi-Guest Stage: Host + up to 5 guests (Host main video + up to 2 Video+Audio split-screen guests + up to 3 Audio-only guests). Viewers tap Request to Join or hosts invite them; hosts can Mute, Promote, Demote, or Kick guests.
 - 5-Minute PK Battles: LIVE hosts can challenge another active LIVE host to a 5-minute gift battle with live progress bars and winner announcement.
-- Discovery & Replays: Active LIVEs show in the Home Feed LIVE carousel, Story Tray (red LIVE ring), /live directory, Host Profile Cover preview, Reels, and follower push notifications. Hosts can optionally save a max 10-minute replay clip as a Reel when the LIVE ends (choosing First 10 mins, Last 10 mins, or Best 10 mins with most gifts if longer).`;
+- Discovery & Replays: Active LIVEs show in the Home Feed LIVE carousel, Story Tray (red LIVE ring), /live directory, Host Profile Cover preview, Reels, and follower push notifications. Hosts can optionally save a max 10-minute replay clip as a Reel when the LIVE ends (choosing First 10 mins, Last 10 mins, or Best 10 mins with most gifts if longer).
+
+=== MEDIA TECH LIBERIA LEADERSHIP & ABOUT ===
+- Company: Media Tech Liberia is the parent Liberian technology company that built and operates ViMore (vimore.cfd) and MTL RTC.
+- Founder & CEO: Amos B Kortu (also written Amos B. Kortu) is the Founder and Chief Executive Officer (CEO) of Media Tech Liberia.
+- Co-founder & President: Ebenezer A Johnson is the Co-founder and President of Media Tech Liberia.`;
 
 function buildBuiltInViMoreFallback(question: string, userName: string): string | null {
   const q = question.toLowerCase();
+  if (/founder|ceo|co-?founder|president|amos|ebenezer|media\s*tech|who\s*(owns|founded|started|built|created|runs)/.test(q)) {
+    return `Hi ${userName}! Here is the leadership of **Media Tech Liberia** (the technology company behind **ViMore** & **MTL RTC**):\n\n• **Founder & CEO:** **Amos B Kortu**\n• **Co-founder & President:** **Ebenezer A Johnson**`;
+  }
   if (/live|stream|guest|pk\b|replay|1,?000\s*follower/.test(q)) {
     return `Hi ${userName}! Here is how **ViMore LIVE Streaming** works:\n\n• **Who Can Go LIVE:** Creators with **1,000+ followers** (Super Admins and admin-bypassed/testing accounts can go LIVE anytime).\n• **Starting a LIVE:** Tap Go LIVE, allow Camera & Mic, add your title, category, optional cover photo, and tap **Go LIVE Now**. It opens directly in LIVE Studio with MTL RTC low-latency video, natural 1.0x framing (with 1.0x / Fill toggle), beauty filters, and Low Bandwidth Data Saver.\n• **Gifts & Earning LIVE:** Viewers tap the Gift button at bottom-right to send any of ViMore's 50 gifts (2–500 Credits). You keep **80%** directly in your wallet, while full-screen gift bursts and the Top 3 Gifters crown leaderboard light up the stream.\n• **Multi-Guest & PK Battles:** Invite or accept up to **5 guests** (2 Video + Audio split-screen, 3 Audio-only circles), or launch a **5-minute PK Gift Battle** against another LIVE host.\n• **Replays:** Optionally save up to a **10-minute replay clip** to Reels when your LIVE ends.`;
   }

@@ -1,6 +1,4 @@
 {
   "/api/[...path]/route": "app/api/[...path]/route.js",
-  "/live/page": "app/live/page.js",
-  "/intelligent/page": "app/intelligent/page.js",
-  "/how-it-works/page": "app/how-it-works/page.js"
+  "/api/webhooks/recording/route": "app/api/webhooks/recording/route.js"
 }

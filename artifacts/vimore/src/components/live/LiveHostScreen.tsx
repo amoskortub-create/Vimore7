@@ -61,6 +61,7 @@ import { requestMediaPermissionsAndStream } from '@/lib/media-permissions';
 import {
   LIVE_BEAUTY_FILTERS,
   LIVE_FACE_STICKERS,
+  MAX_REPLAY_DURATION_SEC,
   getLiveShareUrl,
   type LiveTopGifter,
 } from '@/lib/live-utils';
@@ -188,9 +189,21 @@ function HostRoomInner({
 
   const commentsEndRef = useRef<HTMLDivElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mtlRecordingRequestedRef = useRef(false);
+  const mtlRecordingStoppedRef = useRef(false);
+  const [mtlRecordingStatus, setMtlRecordingStatus] = useState<'idle' | 'recording' | 'capped'>('idle');
   const streamStartMsRef = useRef<number>(
     live.started_at ? Date.parse(live.started_at) || Date.now() : Date.now()
   );
+  const initialLowBwPublishRef = useRef(lowBandwidth);
+  const isFrontCameraRef = useRef(isFrontCamera);
+  isFrontCameraRef.current = isFrontCamera;
+  const micOnRef = useRef(micOn);
+  micOnRef.current = micOn;
+  const camOnRef = useRef(camOn);
+  camOnRef.current = camOn;
+  const manualCamOffRef = useRef(manualCamOff);
+  manualCamOffRef.current = manualCamOff;
 
   // Bind local MediaStream immediately to <video id="host-local-video">
   useEffect(() => {
@@ -206,7 +219,7 @@ function HostRoomInner({
     }
   }, [localStream, camOn, manualCamOff]);
 
-  // Publish verified local video + audio tracks to MTL RTC / LiveKit as soon as connected
+  // Publish verified local video + audio tracks to MTL RTC / LiveKit as soon as connected (stable against mute/bandwidth toggles)
   useEffect(() => {
     if (connectionState !== ConnectionState.Connected) return;
     if (!localStream || isPublishingRef.current) return;
@@ -216,8 +229,6 @@ function HostRoomInner({
 
     const alreadyPublishedVideo =
       !rawVideo ||
-      !camOn ||
-      manualCamOff ||
       publishedStreamTrackIdsRef.current.videoId === rawVideo.id;
     const alreadyPublishedAudio =
       !rawAudio || publishedStreamTrackIdsRef.current.audioId === rawAudio.id;
@@ -228,22 +239,27 @@ function HostRoomInner({
     const publishTracks = async () => {
       isPublishingRef.current = true;
       try {
-        console.log('Host publishing...');
-
-        if (rawVideo && camOn && !manualCamOff && publishedStreamTrackIdsRef.current.videoId !== rawVideo.id) {
+        if (rawVideo && publishedStreamTrackIdsRef.current.videoId !== rawVideo.id) {
           if (publishedVideoTrackRef.current) {
             try {
               await localParticipant.unpublishTrack(publishedVideoTrackRef.current, false);
             } catch {}
           }
-          const lkVideo = new LocalVideoTrack(rawVideo, { facingMode: isFrontCamera ? 'user' : 'environment' }, true);
+          const lkVideo = new LocalVideoTrack(
+            rawVideo,
+            { facingMode: isFrontCameraRef.current ? 'user' : 'environment' },
+            true
+          );
+          if (manualCamOffRef.current || !camOnRef.current) {
+            await lkVideo.mute().catch(() => {});
+          }
           await localParticipant.publishTrack(lkVideo, {
             source: Track.Source.Camera,
             name: 'host-camera',
             simulcast: false,
             videoEncoding: {
-              maxBitrate: lowBandwidth ? 220_000 : 420_000,
-              maxFramerate: lowBandwidth ? 15 : 20,
+              maxBitrate: initialLowBwPublishRef.current ? 220_000 : 420_000,
+              maxFramerate: initialLowBwPublishRef.current ? 15 : 20,
             },
           });
           if (!cancelled) {
@@ -259,8 +275,8 @@ function HostRoomInner({
             } catch {}
           }
           const lkAudio = new LocalAudioTrack(rawAudio, undefined, true);
-          if (!micOn) {
-            await lkAudio.mute();
+          if (!micOnRef.current) {
+            await lkAudio.mute().catch(() => {});
           }
           await localParticipant.publishTrack(lkAudio, {
             source: Track.Source.Microphone,
@@ -272,7 +288,32 @@ function HostRoomInner({
           }
         }
 
-        console.log('Host track published');
+        // Start server-side MTL RTC Egress recording right after host media is live in the room
+        if (!cancelled && live.save_replay !== false && !mtlRecordingRequestedRef.current) {
+          mtlRecordingRequestedRef.current = true;
+          const triggerStartRecording = async (attempt = 1): Promise<void> => {
+            try {
+              const res = await authFetch('/api/live/recording', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ liveId: live.$id, action: 'start' }),
+              });
+              const data = await res.json().catch(() => ({}));
+              if (res.ok && data?.ok) {
+                setMtlRecordingStatus('recording');
+                return;
+              }
+              if (attempt < 2) {
+                window.setTimeout(() => void triggerStartRecording(attempt + 1), 2500);
+              }
+            } catch {
+              if (attempt < 2) {
+                window.setTimeout(() => void triggerStartRecording(attempt + 1), 2500);
+              }
+            }
+          };
+          window.setTimeout(() => void triggerStartRecording(1), 1200);
+        }
       } catch (err: any) {
         console.error('Host track publish error:', err);
       } finally {
@@ -284,7 +325,33 @@ function HostRoomInner({
     return () => {
       cancelled = true;
     };
-  }, [connectionState, localStream, camOn, micOn, manualCamOff, lowBandwidth, localParticipant]);
+  }, [connectionState, localStream, localParticipant, live.$id, live.save_replay]);
+
+  // Strict 10-minute server-side recording cap: auto-stop MTL RTC recording at 600s so max 10 mins is saved
+  useEffect(() => {
+    if (live.save_replay === false || mtlRecordingStoppedRef.current) return;
+    const elapsedMs = Math.max(0, Date.now() - streamStartMsRef.current);
+    const remainingMs = Math.max(1000, MAX_REPLAY_DURATION_SEC * 1000 - elapsedMs);
+
+    const timer = window.setTimeout(async () => {
+      if (mtlRecordingStoppedRef.current) return;
+      mtlRecordingStoppedRef.current = true;
+      try {
+        await authFetch('/api/live/recording', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ liveId: live.$id, action: 'stop', reason: '10min_cap' }),
+        });
+        setMtlRecordingStatus('capped');
+        toast({
+          title: '10-Min Replay Capped & Saved',
+          description: 'Recording stopped at 10 minutes to save space. Your LIVE continues uninterrupted!',
+        });
+      } catch {}
+    }, remainingMs);
+
+    return () => window.clearTimeout(timer);
+  }, [live.$id, live.save_replay, toast]);
 
   // Sync mute state on published LiveKit video/audio tracks
   useEffect(() => {
@@ -821,10 +888,24 @@ function HostRoomInner({
 
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-1.5 max-w-[75%]">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[10px] font-bold">
-              <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping shrink-0" />
-              <span className="truncate">{live.title}</span>
-              <span className="text-white/50 shrink-0">· {live.category}</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[10px] font-bold max-w-full">
+                <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping shrink-0" />
+                <span className="truncate">{live.title}</span>
+                <span className="text-white/50 shrink-0">· {live.category}</span>
+              </div>
+              {live.save_replay !== false && mtlRecordingStatus !== 'idle' && (
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black uppercase tracking-wider border',
+                    mtlRecordingStatus === 'recording'
+                      ? 'bg-rose-600/80 border-rose-400/50 text-white'
+                      : 'bg-emerald-600/80 border-emerald-400/50 text-white'
+                  )}
+                >
+                  {mtlRecordingStatus === 'recording' ? 'REC · 10m Max' : '10m Replay Ready'}
+                </span>
+              )}
             </div>
 
             {/* Host Mic / Camera / Flip / 1.0x Framing Controls */}
@@ -1265,6 +1346,33 @@ export function LiveHostScreen({
     }
   };
 
+  const initialLowBwRef = useRef(lowBandwidth);
+  const roomOptions = useMemo(
+    () => ({
+      adaptiveStream: true,
+      dynacast: true,
+      videoCaptureDefaults: {
+        resolution: VideoPresets.h360.resolution,
+      },
+      publishDefaults: {
+        simulcast: false,
+        videoEncoding: {
+          maxBitrate: initialLowBwRef.current ? 220_000 : 420_000,
+          maxFramerate: initialLowBwRef.current ? 15 : 20,
+        },
+      },
+    }),
+    []
+  );
+  const connectOptions = useMemo(
+    () => ({
+      autoSubscribe: true,
+      maxRetries: 5,
+      peerConnectionTimeout: 20000,
+    }),
+    []
+  );
+
   if (endedSummary) {
     return (
       <LiveEndSummaryModal
@@ -1286,20 +1394,8 @@ export function LiveHostScreen({
         connect
         audio={false}
         video={false}
-        options={{
-          adaptiveStream: true,
-          dynacast: true,
-          videoCaptureDefaults: {
-            resolution: VideoPresets.h360.resolution,
-          },
-          publishDefaults: {
-            simulcast: false,
-            videoEncoding: {
-              maxBitrate: lowBandwidth ? 220_000 : 420_000,
-              maxFramerate: lowBandwidth ? 15 : 20,
-            },
-          },
-        }}
+        options={roomOptions}
+        connectOptions={connectOptions}
         className="h-full w-full"
       >
         <RoomAudioRenderer />

@@ -89,6 +89,8 @@ import * as LiveHeart from '@/server/api-impl/root/live/heart';
 import * as LivePoll from '@/server/api-impl/root/live/poll';
 import * as LivePk from '@/server/api-impl/root/live/pk';
 import * as LiveModerate from '@/server/api-impl/root/live/moderate';
+import * as LiveRecording from '@/server/api-impl/root/live/recording';
+import * as WebhooksRecording from '@/server/api-impl/root/webhooks/recording';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -192,6 +194,8 @@ const ROUTES: Record<string, Handler> = {
   'live/poll': LivePoll,
   'live/pk': LivePk,
   'live/moderate': LiveModerate,
+  'live/recording': LiveRecording,
+  'webhooks/recording': WebhooksRecording,
 };
 
 async function dispatch(req: NextRequest, method: string, ctx: { params: Promise<{ path: string[] }> }) {

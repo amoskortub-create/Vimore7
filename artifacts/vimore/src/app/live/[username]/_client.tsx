@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Loader2, Radio, ArrowLeft } from 'lucide-react';
@@ -15,6 +15,7 @@ export default function LiveRoomClient({ username }: { username: string }) {
   const searchParams = useSearchParams();
   const { currentUser, isLoading: authLoading } = usePosts();
 
+  const currentUserId = currentUser?.$id || '';
   const liveIdParam = searchParams?.get('liveId') || '';
   const [joinData, setJoinData] = useState<{
     live: any;
@@ -27,10 +28,19 @@ export default function LiveRoomClient({ username }: { username: string }) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  const loadedRoomKeyRef = useRef<string>('');
+  const routerRef = useRef(router);
+  routerRef.current = router;
+
   useEffect(() => {
     if (authLoading) return;
-    if (!currentUser) {
-      router.replace(`/login?redirect=${encodeURIComponent(`/live/${username}`)}`);
+    if (!currentUserId) {
+      routerRef.current.replace(`/login?redirect=${encodeURIComponent(`/live/${username}`)}`);
+      return;
+    }
+
+    const roomKey = `${currentUserId}::${liveIdParam}::${username}`;
+    if (loadedRoomKeyRef.current === roomKey) {
       return;
     }
 
@@ -47,6 +57,7 @@ export default function LiveRoomClient({ username }: { username: string }) {
           if (cached) {
             const parsed = JSON.parse(cached);
             if (!cancelled && parsed?.token && parsed?.snapshot?.live) {
+              loadedRoomKeyRef.current = roomKey;
               setJoinData({
                 live: parsed.snapshot.live,
                 token: parsed.token,
@@ -56,7 +67,6 @@ export default function LiveRoomClient({ username }: { username: string }) {
                 lowBandwidth: parsed.lowBandwidth,
               });
               setIsLoading(false);
-              // Delay cleanup until mounted so StrictMode double-invoke still finds bootstrap
               window.setTimeout(() => {
                 try {
                   sessionStorage.removeItem(storageKey);
@@ -83,6 +93,7 @@ export default function LiveRoomClient({ username }: { username: string }) {
           throw new Error(data?.error || 'This creator is not LIVE right now.');
         }
         if (!cancelled) {
+          loadedRoomKeyRef.current = roomKey;
           setJoinData({
             live: data.live,
             token: data.token,
@@ -103,7 +114,7 @@ export default function LiveRoomClient({ username }: { username: string }) {
     return () => {
       cancelled = true;
     };
-  }, [authLoading, currentUser, liveIdParam, username, router]);
+  }, [authLoading, currentUserId, liveIdParam, username]);
 
   if (isLoading || authLoading) {
     return (

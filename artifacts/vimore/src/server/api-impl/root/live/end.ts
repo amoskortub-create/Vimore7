@@ -4,6 +4,7 @@ import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
 import { COL } from '@/lib/appwrite';
 import { getAuthenticatedProfile } from '@/lib/server-helpers';
 import { getUserFollowerCount } from '@/lib/live-server';
+import { ensureStopLiveRecording } from '@/lib/live-recording';
 import { aggregateTopGifters, computeBest10MinWindow } from '@/lib/live-utils';
 
 export async function POST(req: NextRequest) {
@@ -53,6 +54,17 @@ export async function POST(req: NextRequest) {
       ended_at: nowIso,
       ...(liveDoc.pk_status === 'ACTIVE' ? { pk_status: 'ENDED' } : {}),
     });
+
+    // Stop server-side MTL RTC Egress recording cleanly so MP4 pass-through webhook fires immediately
+    let recordingMode = String(liveDoc.replay_clip_mode || '');
+    if (liveDoc.save_replay !== false && !liveDoc.replay_post_id) {
+      const stopRes = await ensureStopLiveRecording(db, liveDoc, 'stopping').catch(() => ({
+        stopped: false,
+      }));
+      if (stopRes.stopped) {
+        recordingMode = 'stopping';
+      }
+    }
 
     // Release active guests and cancel pending requests
     try {
@@ -108,6 +120,8 @@ export async function POST(req: NextRequest) {
         topGifters: aggregateTopGifters(gifts, 3),
         exceeds10Min: durationSec > 600,
         best10MinWindow: bestWindow,
+        replayPostId: String(updatedLive.replay_post_id || ''),
+        recordingMode,
       },
     });
   } catch (err: any) {

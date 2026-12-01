@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
       ? getFileUrl(BUCKET.COVERS, coverFileId)
       : String(body.coverUrl || '').trim() ||
         (profile.cover_id ? getFileUrl(BUCKET.COVERS, profile.cover_id) : resolveLiveAvatar(profile));
-    const saveReplay = body.saveReplay === true;
+    const saveReplay = body.saveReplay !== false;
     const lowBandwidthMode = body.lowBandwidthMode !== false;
     const slowModeSeconds = Math.max(0, Math.min(60, Number(body.slowModeSeconds || 0)));
     const profanityFilter = body.profanityFilter !== false;

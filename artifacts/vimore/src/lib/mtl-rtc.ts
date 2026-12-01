@@ -38,19 +38,39 @@ function signLiveKitJwt(params: {
   return `${header}.${payload}.${sig}`;
 }
 
+function getMtlConfig() {
+  const gatewayUrl =
+    process.env.MTL_GATEWAY_URL || 'https://mrtc.mediatechliberia.online/api/livekit/token';
+  let baseOrigin = 'https://mrtc.mediatechliberia.online';
+  try {
+    baseOrigin = new URL(gatewayUrl).origin;
+  } catch {}
+  const accountId = process.env.MTL_ACCOUNT_ID || 'MTL_63276';
+  const accountSecret =
+    process.env.MTL_ACCOUNT_SERCET ||
+    process.env.MTL_ACCOUNT_SECRET ||
+    process.env.MTL_API_KEY ||
+    '';
+
+  return { gatewayUrl, baseOrigin, accountId, accountSecret };
+}
+
+export function getMtlRecordingWebhookUrl(): string {
+  const explicit = process.env.MTL_RECORDING_WEBHOOK_URL?.trim();
+  if (explicit) return explicit;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, '');
+  if (appUrl && /^https:\/\/(?!localhost|127\.0\.0\.1)/i.test(appUrl)) {
+    return `${appUrl}/api/webhooks/recording`;
+  }
+  return 'https://www.vimore.cfd/api/webhooks/recording';
+}
+
 export async function mintMtlRtcToken(
   roomName: string,
   identity: string,
   name: string
 ): Promise<MtlTokenResult> {
-  const gatewayUrl =
-    process.env.MTL_GATEWAY_URL || 'https://mrtc.mediatechliberia.online/api/livekit/token';
-  const accountId = process.env.MTL_ACCOUNT_ID || 'MTL_63276';
-  const apiKey =
-    process.env.MTL_ACCOUNT_SERCET ||
-    process.env.MTL_ACCOUNT_SECRET ||
-    process.env.MTL_API_KEY ||
-    '';
+  const { gatewayUrl, accountId, accountSecret: apiKey } = getMtlConfig();
   const lkKey = process.env.LIVEKIT_API_KEY || '';
   const lkSecret = process.env.LIVEKIT_API_SECRET || '';
   const lkUrl = process.env.LIVEKIT_URL || process.env.NEXT_PUBLIC_LIVEKIT_URL || '';
@@ -101,4 +121,101 @@ export async function mintMtlRtcToken(
   }
 
   throw new Error('MTL RTC service is not configured on this server.');
+}
+
+export interface MtlRecordingStartResult {
+  ok: boolean;
+  egressId?: string;
+  roomName: string;
+  layout?: string;
+  pricePerMinute?: number;
+  walletBalance?: number;
+  error?: string;
+}
+
+export async function startMtlRecording(params: {
+  roomName: string;
+  layout?: 'speaker' | 'grid' | 'single-speaker';
+  mode?: 'livestream';
+  appWebhookUrl?: string;
+}): Promise<MtlRecordingStartResult> {
+  const { baseOrigin, accountId, accountSecret } = getMtlConfig();
+  if (!accountSecret) {
+    return {
+      ok: false,
+      roomName: params.roomName,
+      error: 'MTL_ACCOUNT_SECRET is not configured on the server.',
+    };
+  }
+
+  const webhookUrl = params.appWebhookUrl || getMtlRecordingWebhookUrl();
+  const res = await fetch(`${baseOrigin}/api/livekit/recording/start`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-account-id': accountId,
+      'x-account-secret': accountSecret,
+    },
+    body: JSON.stringify({
+      roomName: params.roomName,
+      mode: params.mode || 'livestream',
+      layout: params.layout || 'speaker',
+      appWebhookUrl: webhookUrl,
+    }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success) {
+    return {
+      ok: false,
+      roomName: params.roomName,
+      error: data?.error || data?.message || `MTL recording start failed (${res.status})`,
+    };
+  }
+
+  return {
+    ok: true,
+    egressId: data.egressId ? String(data.egressId) : undefined,
+    roomName: String(data.roomName || params.roomName),
+    layout: data.layout ? String(data.layout) : 'speaker',
+    pricePerMinute: typeof data.pricePerMinute === 'number' ? data.pricePerMinute : undefined,
+    walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : undefined,
+  };
+}
+
+export async function stopMtlRecording(params: {
+  roomName: string;
+  egressId?: string;
+}): Promise<{ ok: boolean; error?: string; data?: any }> {
+  const { baseOrigin, accountId, accountSecret } = getMtlConfig();
+  if (!accountSecret) {
+    return { ok: false, error: 'MTL_ACCOUNT_SECRET is not configured on the server.' };
+  }
+
+  const res = await fetch(`${baseOrigin}/api/livekit/recording/stop`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-account-id': accountId,
+      'x-account-secret': accountSecret,
+    },
+    body: JSON.stringify({
+      roomName: params.roomName,
+      ...(params.egressId ? { egressId: params.egressId } : {}),
+    }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: data?.error || data?.message || `MTL recording stop failed (${res.status})`,
+      data,
+    };
+  }
+  return { ok: true, data };
 }

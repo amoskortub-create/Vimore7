@@ -793,9 +793,36 @@ export function LiveViewerScreen({
   const [viewerEndedNotice, setViewerEndedNotice] = useState(false);
 
   const leftOnceRef = useRef(false);
+  const viewerEndedRef = useRef(false);
   const myUserId = currentUser?.$id || '';
   const lowBandwidth = Boolean(
     tier === 'lite' || (initialLive.low_bandwidth_mode ?? initialLowBandwidth)
+  );
+  const initialLowBwRef = useRef(lowBandwidth);
+  const roomOptions = useMemo(
+    () => ({
+      adaptiveStream: true,
+      dynacast: true,
+      videoCaptureDefaults: {
+        resolution: VideoPresets.h360.resolution,
+      },
+      publishDefaults: {
+        simulcast: false,
+        videoEncoding: {
+          maxBitrate: initialLowBwRef.current ? 200_000 : 380_000,
+          maxFramerate: 15,
+        },
+      },
+    }),
+    []
+  );
+  const connectOptions = useMemo(
+    () => ({
+      autoSubscribe: true,
+      maxRetries: 5,
+      peerConnectionTimeout: 20000,
+    }),
+    []
   );
   const myGuest = guests.find((g) => g.user_id === myUserId && g.status === 'ACTIVE') || null;
   const shouldPublishAudio = Boolean(myGuest && !myGuest.is_muted);
@@ -829,7 +856,8 @@ export function LiveViewerScreen({
         setIsFollowingHost(data.isFollowing);
       }
 
-      if (data.live.status !== 'LIVE' && !viewerEndedNotice) {
+      if (data.live.status !== 'LIVE' && !viewerEndedRef.current) {
+        viewerEndedRef.current = true;
         setViewerEndedNotice(true);
       }
       if (Array.isArray(data.blockedUserIds) && myUserId && data.blockedUserIds.includes(myUserId)) {
@@ -841,7 +869,7 @@ export function LiveViewerScreen({
         onExit();
       }
     } catch {}
-  }, [live.$id, viewerEndedNotice, myUserId, onExit, toast]);
+  }, [live.$id, myUserId, onExit, toast]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -924,20 +952,8 @@ export function LiveViewerScreen({
         connect
         audio={shouldPublishAudio}
         video={shouldPublishVideo}
-        options={{
-          adaptiveStream: true,
-          dynacast: true,
-          videoCaptureDefaults: {
-            resolution: VideoPresets.h360.resolution,
-          },
-          publishDefaults: {
-            simulcast: false,
-            videoEncoding: {
-              maxBitrate: lowBandwidth ? 200_000 : 380_000,
-              maxFramerate: 15,
-            },
-          },
-        }}
+        options={roomOptions}
+        connectOptions={connectOptions}
         className="h-full w-full"
       >
         <RoomAudioRenderer />

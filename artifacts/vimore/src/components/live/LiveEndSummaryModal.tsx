@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Trophy,
   Eye,
@@ -40,6 +40,8 @@ export interface LiveEndAnalytics {
   topGifters: LiveTopGifter[];
   exceeds10Min: boolean;
   best10MinWindow: { startSec: number; endSec: number; giftCredits: number };
+  replayPostId?: string;
+  recordingMode?: string;
 }
 
 interface LiveEndSummaryModalProps {
@@ -65,10 +67,63 @@ export function LiveEndSummaryModal({
   const [selectedClip, setSelectedClip] = useState<ClipChoice>('best_gifts_10');
   const [isSaving, setIsSaving] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
-  const [savedPostId, setSavedPostId] = useState<string | null>(null);
+  const [savedPostId, setSavedPostId] = useState<string | null>(
+    analytics.replayPostId ? String(analytics.replayPostId) : null
+  );
+  const [serverPolling, setServerPolling] = useState(
+    Boolean(saveReplayEnabled && !analytics.replayPostId && recordedChunks.length === 0)
+  );
 
   const hasRecording = recordedChunks.length > 0;
   const exceeds10Min = analytics.exceeds10Min || analytics.durationSec > MAX_REPLAY_DURATION_SEC;
+
+  // Poll /api/live/state for server-side MTL RTC recording webhook completion
+  useEffect(() => {
+    if (!saveReplayEnabled || savedPostId || hasRecording) {
+      setServerPolling(false);
+      return;
+    }
+
+    let cancelled = false;
+    let attempts = 0;
+    const maxAttempts = 14;
+
+    const checkReplay = async () => {
+      attempts += 1;
+      try {
+        const res = await authFetch(`/api/live/state?liveId=${encodeURIComponent(liveId)}`, {
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        const postId = data?.live?.replay_post_id ? String(data.live.replay_post_id) : '';
+        if (!cancelled && postId) {
+          setSavedPostId(postId);
+          setServerPolling(false);
+          return true;
+        }
+        if (!cancelled && data?.live?.replay_clip_mode === 'discarded') {
+          setServerPolling(false);
+          return true;
+        }
+      } catch {}
+      if (!cancelled && attempts >= maxAttempts) {
+        setServerPolling(false);
+        return true;
+      }
+      return false;
+    };
+
+    const interval = window.setInterval(async () => {
+      const done = await checkReplay();
+      if (done) window.clearInterval(interval);
+    }, 2500);
+
+    void checkReplay();
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [hasRecording, liveId, saveReplayEnabled, savedPostId]);
 
   const extractClipBlob = (mode: ClipChoice | 'full'): { blob: Blob; durationSec: number } | null => {
     if (!recordedChunks.length) return null;
@@ -274,13 +329,41 @@ export function LiveEndSummaryModal({
             </Button>
           </div>
         ) : !hasRecording ? (
-          <div className="space-y-3">
-            <p className="text-center text-xs text-white/50">
-              No local video clip buffer captured for replay.
+          <div className="space-y-3 rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-4 text-center">
+            <div className="flex items-center justify-center gap-2 text-cyan-300">
+              {serverPolling ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Film className="h-4 w-4" />
+              )}
+              <p className="text-xs font-black uppercase tracking-wider">
+                {serverPolling
+                  ? 'Saving LIVE Replay (Max 10 Mins)...'
+                  : 'LIVE Replay Queued (Max 10 Mins)'}
+              </p>
+            </div>
+            <p className="text-[11px] text-white/65 leading-relaxed">
+              {serverPolling
+                ? 'Receiving your finished MP4 clip from MTL RTC and publishing it to your Reels.'
+                : 'Your up-to-10-min replay will auto-post as a Reel on your profile as soon as MTL RTC finishes forwarding it.'}
             </p>
-            <Button onClick={onDone} className="h-12 w-full rounded-2xl font-black uppercase tracking-wider">
-              Back to ViMore
-            </Button>
+            <div className="flex gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void handleDiscard()}
+                className="h-11 rounded-xl border-white/10 bg-white/5 text-white/80 hover:bg-white/10"
+              >
+                <Trash2 className="mr-1.5 h-4 w-4" /> Discard
+              </Button>
+              <Button
+                type="button"
+                onClick={onDone}
+                className="h-11 flex-1 rounded-xl bg-rose-600 font-black uppercase tracking-wider text-white hover:bg-rose-500"
+              >
+                {serverPolling ? 'Save in Background' : 'Back to ViMore'}
+              </Button>
+            </div>
           </div>
         ) : (
           <div className="space-y-3 rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-4">

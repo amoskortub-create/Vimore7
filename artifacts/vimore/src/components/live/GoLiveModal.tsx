@@ -68,7 +68,7 @@ export function GoLiveModal() {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<string>(LIVE_CATEGORIES[0]);
   const [description, setDescription] = useState('');
-  const [saveReplay, setSaveReplay] = useState(false);
+  const [saveReplay, setSaveReplay] = useState(true);
   const [lowBandwidth, setLowBandwidth] = useState(true);
   const [beautyFilter, setBeautyFilter] = useState<string>('none');
   const [coverFile, setCoverFile] = useState<File | null>(null);
@@ -339,15 +339,17 @@ export function GoLiveModal() {
 
       void refreshActiveLives();
 
-      // Navigate FIRST while showing loading state inside modal; only close after entering /live/* (with hard-nav fallback)
+      // Navigate FIRST while showing loading state inside modal; only fall back if still off /live/
       setEnteringLiveUrl(targetUrl);
       router.push(targetUrl);
-      const expectedPath = targetUrl.split('?')[0];
+      const expectedPath = decodeURIComponent(targetUrl.split('?')[0]).replace(/\/+$/, '');
       window.setTimeout(() => {
-        if (typeof window !== 'undefined' && window.location.pathname !== expectedPath) {
+        if (typeof window === 'undefined') return;
+        const currentPath = decodeURIComponent(window.location.pathname).replace(/\/+$/, '');
+        if (currentPath !== expectedPath && !currentPath.startsWith('/live/')) {
           window.location.assign(targetUrl);
         }
-      }, 2200);
+      }, 2500);
     } catch (err: any) {
       handoffClaimedRef.current = false;
       clearPendingHostMediaStream();
@@ -639,7 +641,7 @@ export function GoLiveModal() {
                     <span className="truncate">Save Replay Clip (Max 10 mins)</span>
                   </p>
                   <p className="text-[11px] text-white/50 leading-snug">
-                    If stream exceeds 10 mins, you pick First / Last / Best 10 mins.
+                    Auto-records via MTL RTC (first 10 mins max) &amp; posts as a Reel when LIVE ends.
                   </p>
                 </div>
                 <Switch checked={saveReplay} onCheckedChange={setSaveReplay} className="shrink-0" />

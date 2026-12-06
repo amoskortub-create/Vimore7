@@ -1,7 +1,0 @@
-{
-  "/page": "app/page.js",
-  "/live/page": "app/live/page.js",
-  "/messages/page": "app/messages/page.js",
-  "/downloads/page": "app/downloads/page.js",
-  "/reels/page": "app/reels/page.js"
-}

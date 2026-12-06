@@ -13,7 +13,6 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { authFetch } from "@/lib/auth-fetch";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
@@ -46,15 +45,12 @@ function ScopeTag({ scope }: { scope: string }) {
 
 export default function ConnectedAppsPage() {
   const { currentUser, isLoading: contextLoading, triggerHaptic } = usePosts();
-  const { currentTrack, isExpanded } = useMusic();
   const { toast } = useToast();
 
   const [apps, setApps] = useState<ConnectedApp[]>([]);
   const [loading, setLoading] = useState(true);
   const [revokeTarget, setRevokeTarget] = useState<ConnectedApp | null>(null);
   const [revoking, setRevoking] = useState(false);
-
-  const isPlayerActive = currentTrack && !isExpanded;
 
   useEffect(() => {
     if (currentUser?.$id) fetchConnected();

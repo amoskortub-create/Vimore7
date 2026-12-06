@@ -8,7 +8,6 @@ import { SubHeader } from "@/components/layout/sub-header";
 import { MainNav } from "@/components/layout/main-nav";
 import { RightSidebar } from "@/components/layout/right-sidebar";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -63,8 +62,7 @@ function FriendsPageContent() {
   const pageMultiplier = tier === 'lite' ? 4 : tier === 'standard' ? 6 : 10;
   const friendsPageLimit = adaptiveFeedPageSize(tier) * pageMultiplier;
   const requestsPageLimit = Math.max(10, Math.floor(friendsPageLimit / 2));
-  const { connections = [], isFriend, isRequestSent, isRequestReceived, sendFriendRequest, confirmFriendRequest, cancelFriendRequest, unfriendUser, currentUser, friendUsernames, followerUsernames, isLoading, isOffline, posts } = usePosts();
-  const { currentTrack, isExpanded, triggerHaptic } = useMusic();
+  const { connections = [], isFriend, isRequestSent, isRequestReceived, sendFriendRequest, confirmFriendRequest, cancelFriendRequest, unfriendUser, currentUser, friendUsernames, followerUsernames, isLoading, isOffline, posts, triggerHaptic } = usePosts();
   const { t } = useTranslation();
   const { toast } = useToast();
   const searchParams = useSearchParams();
@@ -89,8 +87,6 @@ function FriendsPageContent() {
   const discoveryIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const confirmIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const isPlayerActive = currentTrack && !isExpanded;
 
   useEffect(() => {
     const tabParam = searchParams?.get('tab') as HubTab | undefined;

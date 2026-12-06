@@ -80,7 +80,6 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useNotifications } from "@/context/NotificationContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { useNetwork } from "@/context/NetworkContext";
@@ -127,7 +126,6 @@ export default function SettingsPage() {
     mutedUserNames,
     toggleMuteUser,
   } = usePosts();
-  const { currentTrack, isExpanded, downloadedSongIds, userSongs } = useMusic();
   const { hasPushPermission, requestPushPermission } = useNotifications();
   const { t } = useTranslation();
   const { tier, effectiveType, forcedTier, setForcedTier, saveData } = useNetwork();
@@ -159,9 +157,6 @@ export default function SettingsPage() {
   useEffect(() => {
     setPushPreferenceEnabled((currentUser as any)?.push_enabled !== false);
   }, [currentUser]);
-
-  const isPlayerActive = currentTrack && !isExpanded;
-  void isPlayerActive;
 
   const handleSync = async () => {
     setIsSyncing(true);
@@ -415,7 +410,7 @@ export default function SettingsPage() {
 
   // Simulated Storage Pulse Calculation
   const storageMetrics = useMemo(() => {
-    const mediaBase = (downloadedSongIds.size * 12.5) + (userSongs.length * 15); // MB
+    const mediaBase = savedPostIds.size * 2.5; // MB
     const cacheBase = (seenPostIds.size * 0.4); // MB
     const notesBase = (savedPostIds.size * 0.1); // MB
     
@@ -429,7 +424,7 @@ export default function SettingsPage() {
       notes: `${notesBase.toFixed(0)} MB`,
       percent: Math.min(percent, 100)
     };
-  }, [downloadedSongIds.size, userSongs.length, seenPostIds.size, savedPostIds.size]);
+  }, [seenPostIds.size, savedPostIds.size]);
 
   // Handshake Guard: Prerender protection
   if (isLoading || !currentUser) {

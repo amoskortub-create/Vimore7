@@ -3,7 +3,12 @@ import React, { createContext, useContext, useState, useCallback, useRef } from 
 import { BUCKET, ID } from '@/lib/appwrite';
 import { uploadLargeViaClient, uploadViaClient } from '@/lib/upload';
 import { authFetch } from '@/lib/auth-fetch';
-import { validateAndCompressVideo } from '@/lib/video-compress';
+import {
+  validateAndCompressVideo,
+  COMPRESS_THRESHOLD_BYTES,
+  MAX_APPWRITE_FILE_BYTES,
+  MAX_VIDEO_DURATION_SEC,
+} from '@/lib/video-compress';
 import { safeJson } from '@/lib/utils';
 
 export type UploadStatus = 'compressing' | 'uploading' | 'done' | 'error';
@@ -43,14 +48,14 @@ export type ReelUploadPayload = {
 
 type CtxValue = {
   job: ReelUploadJob | null;
-  startUpload: (payload: ReelUploadPayload) => void;
+  startUpload: (payload: ReelUploadPayload) => Promise<void>;
   retryUpload: () => void;
   dismissJob: () => void;
 };
 
 const Ctx = createContext<CtxValue>({
   job: null,
-  startUpload: () => {},
+  startUpload: async () => {},
   retryUpload: () => {},
   dismissJob: () => {},
 });
@@ -79,32 +84,38 @@ export function ReelUploadProvider({ children }: { children: React.ReactNode }) 
       let videoFile = rawFile;
       let videoDuration = payload.totalDuration;
 
-      // ── STEP 2: Compress (skip for camera-recorded clips) ─────────────
-      if (!payload.skipCompression) {
-        setJob(j => j ? { ...j, status: 'compressing', progress: 2, label: 'Checking video…' } : j);
-        try {
-          const result = await validateAndCompressVideo(rawFile, {
-            maxDurationSec: 900, // 15 minutes hard limit
-            targetVideoBitrate: 2_000_000,
-            targetAudioBitrate: 96_000,
-            maxWidth: 1920,
-            maxHeight: 1080,
-            onProgress: (pct, label) => {
-              setJob(j => j ? { ...j, progress: Math.round(2 + pct * 18), label } : j);
-            },
-          });
-          videoFile = result.file;
-          videoDuration = result.duration || payload.totalDuration;
-        } catch (compressErr: any) {
-          // Compression failed — fall back to raw file but warn
-          console.warn('Compression skipped:', compressErr.message);
-          videoFile = rawFile;
-        }
+      // ── STEP 2: Validate (max 2h) & Compress (> 400 MB) ────────────────
+      if (!payload.skipCompression || rawFile.size > COMPRESS_THRESHOLD_BYTES) {
+        setJob(j => j ? {
+          ...j,
+          status: 'compressing',
+          progress: 2,
+          label: rawFile.size > COMPRESS_THRESHOLD_BYTES
+            ? 'Large file (> 400 MB) — compressing…'
+            : 'Checking video…',
+        } : j);
+        const result = await validateAndCompressVideo(rawFile, {
+          maxDurationSec: MAX_VIDEO_DURATION_SEC,
+          compressThresholdBytes: COMPRESS_THRESHOLD_BYTES,
+          maxFileBytes: MAX_APPWRITE_FILE_BYTES,
+          targetVideoBitrate: 1_800_000,
+          targetAudioBitrate: 96_000,
+          maxWidth: 1280,
+          maxHeight: 720,
+          signal,
+          onProgress: (pct, label) => {
+            setJob(j => j ? { ...j, progress: Math.round(2 + pct * 18), label } : j);
+          },
+        });
+        videoFile = result.file;
+        videoDuration = result.duration || payload.totalDuration;
+      } else if (videoFile.size > MAX_APPWRITE_FILE_BYTES) {
+        throw new Error('Video exceeds the 500 MB storage limit.');
       }
 
       if (signal.aborted) throw new Error('Upload cancelled');
 
-      // ── STEP 3: Client-side Appwrite video upload ──────────────────────
+      // ── STEP 3: Client-side Appwrite video upload (7 MB chunks) ─────────
       setJob(j => j ? { ...j, status: 'uploading', progress: 20, label: 'Uploading video…' } : j);
 
       if (signal.aborted) throw new Error('Upload cancelled');
@@ -175,13 +186,13 @@ export function ReelUploadProvider({ children }: { children: React.ReactNode }) 
 
   const startUpload = useCallback((payload: ReelUploadPayload) => {
     lastPayloadRef.current = payload;
-    runUpload(payload);
+    return runUpload(payload);
   }, [runUpload]);
 
   const retryUpload = useCallback(() => {
     const payload = lastPayloadRef.current;
     if (!payload) return;
-    runUpload(payload);
+    void runUpload(payload).catch(() => {});
   }, [runUpload]);
 
   const dismissJob = useCallback(() => {

@@ -10,7 +10,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { useMusic } from "@/context/MusicContext";
 import { useRouter } from "next/navigation";
 import { 
   ArrowLeft, 
@@ -80,9 +79,8 @@ import {
 import { useTranslation } from "@/context/LanguageContext";
 
 export default function UserProfilePage({ username }: { username: string }) {
-  const { currentUser, connections, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, confirmFriendRequest, cancelFriendRequest, unfriendUser, isSubscribed, subscribeToCreator, cancelSubscription, fetchProfileByUsername, fetchProfilePosts, settings, followerUsernames, friendUsernames, sendMessageRequest, blockedUsernames, blockUser, unblockUser } = usePosts();
+  const { currentUser, connections, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, confirmFriendRequest, cancelFriendRequest, unfriendUser, isSubscribed, subscribeToCreator, cancelSubscription, fetchProfileByUsername, fetchProfilePosts, settings, followerUsernames, friendUsernames, sendMessageRequest, blockedUsernames, blockUser, unblockUser, triggerHaptic } = usePosts();
   const { getLiveForUserId, getLiveForUsername } = useLive();
-  const { currentTrack, isExpanded, triggerHaptic } = useMusic();
   const { tier } = useNetwork();
   const { addSignal } = useNotifications();
   const { t } = useTranslation();
@@ -98,7 +96,6 @@ export default function UserProfilePage({ username }: { username: string }) {
   const isLoadingProfilePostsRef = useRef(false);
 
   const isMe = currentUser && username === currentUser.username;
-  const isPlayerActive = currentTrack && !isExpanded;
   
   const { toast } = useToast();
   const [isPlayingIntro, setIsPlayingIntro] = useState(false);

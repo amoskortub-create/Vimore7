@@ -68,7 +68,6 @@ import {
 import { aiTranslatePostAction } from "@/app/actions/ai";
 import { useToast } from "@/hooks/use-toast";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useNotifications } from "@/context/NotificationContext";
 import { useTranslation } from "@/context/LanguageContext";
 import dynamic from "next/dynamic";
@@ -174,6 +173,7 @@ interface PostCardProps {
   } | null;
   hashtags?: string[];
   type?: string;
+  disableTextCollapse?: boolean;
 }
 
 function FeedVideo({ videoUrl, postId, isShared, isReel, preferHd }: { videoUrl: string; postId: string; isShared: boolean; isReel: boolean; preferHd?: boolean }) {
@@ -309,12 +309,12 @@ export function PostCard(props: PostCardProps) {
     $id, user, collaborator, content, image, images = [], imageFilter, theme, language,
     likes = 0, unlikes = 0, comments = 0, shares = 0, views = 0, time, hashtags, feeling, location, commentsDisabled, isPinned, 
     isSeries, seriesTitle, poll, isShared = false, videoUrl, sharedPost, isLocked, unlockPrice, isCampaign, campaignTitle, actionUrl, actionLabel,
-    isBoosted, boostTargetViews, boostCurrentViews, boostExpiry, taggedUsers, linkPreview, type: postType
+    isBoosted, boostTargetViews, boostCurrentViews, boostExpiry, taggedUsers, linkPreview, type: postType, disableTextCollapse = false
   } = props;
 
   const { 
     currentUser, connections, isPostLiked, isPostUnliked, isPostSaved, isPostUnlocked, toggleLikePost, toggleUnlikePost, toggleSavePost, archivePost, togglePinPost, deletePost, openCommentHub, setSelectedPostId, setSelectedImageUrl, openGiftHub, unlockPost, voteOnPostPoll, settings, recordCampaignClick, recordCampaignImpression, recordView, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, confirmFriendRequest, cancelFriendRequest, unfriendUser, submitReport,
-    postCountOverrides,
+    postCountOverrides, triggerHaptic,
   } = usePosts();
 
   const authorConn = connections.find(c => c.username === user.username);
@@ -324,7 +324,6 @@ export function PostCard(props: PostCardProps) {
   const effectiveMediaTier = settings.playbackQuality === 'pro-hd' && tier !== 'lite' ? 'rich' : tier;
 
   const { addSignal } = useNotifications();
-  const { triggerHaptic } = useMusic();
   const { t } = useTranslation();
   const router = useRouter();
 
@@ -610,12 +609,38 @@ export function PostCard(props: PostCardProps) {
           ) : (
             <>
               <div className="space-y-1">
-                <RichText
-                  content={translatedText || content || ''}
-                  isShared={isShared}
-                  theme={theme && !isShared ? theme : undefined}
-                  linkPreview={!isShared && !translatedText ? linkPreview : undefined}
-                />
+                {(() => {
+                  const displayText = translatedText || content || '';
+                  const lineCount = (displayText.match(/\n/g)?.length || 0) + 1;
+                  const canCollapse = !isShared && !disableTextCollapse && (displayText.length > 220 || lineCount >= 5);
+                  return (
+                    <>
+                      <RichText
+                        content={displayText}
+                        isShared={isShared}
+                        theme={theme && !isShared ? theme : undefined}
+                        linkPreview={!isShared && !translatedText ? linkPreview : undefined}
+                        className={canCollapse && !isExpanded ? "line-clamp-4" : undefined}
+                      />
+                      {canCollapse && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            triggerHaptic(5);
+                            setIsExpanded(prev => !prev);
+                          }}
+                          className={cn(
+                            "text-xs font-bold hover:underline transition-colors mt-1 inline-flex items-center",
+                            theme && !isShared ? "text-white/95" : "text-primary"
+                          )}
+                        >
+                          {isExpanded ? (t('post_see_less') || 'Show less') : (t('post_see_more') || 'See more')}
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
                 {showTranslateButton && (
                   <button
                     onClick={handleTranslate}

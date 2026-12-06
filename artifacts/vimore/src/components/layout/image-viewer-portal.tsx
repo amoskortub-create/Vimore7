@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { X, Download, ZoomIn, ZoomOut, Zap, ShieldCheck, ArrowLeft, Loader2, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
+import { useAdPortal } from "@/context/AdPortalContext";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { cn, saveFileToDevice } from "@/lib/utils";
@@ -13,7 +13,7 @@ import { IOSImage } from "@/components/ui/ios-image";
 
 export function ImageViewerPortal() {
   const { selectedImageUrl, setSelectedImageUrl } = usePosts();
-  const { triggerHaptic, triggerDownloadWithAd } = useMusic();
+  const { triggerHaptic, triggerDownloadWithAd } = useAdPortal();
   const { tier } = useNetwork();
   const [isVisible, setIsVisible] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);

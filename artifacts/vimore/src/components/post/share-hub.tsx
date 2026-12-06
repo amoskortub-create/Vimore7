@@ -27,7 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePosts } from "@/context/PostContext";
 import { CreatePostModal } from "@/components/post/create-post-modal";
-import { useMusic } from "@/context/MusicContext";
+import { useAdPortal } from "@/context/AdPortalContext";
 import { useToast } from "@/hooks/use-toast";
 import { cn, saveFileToDevice } from "@/lib/utils";
 import Image from "next/image";
@@ -40,7 +40,7 @@ interface ShareHubProps {
 
 export function ShareHub({ isOpen, onClose, post }: ShareHubProps) {
   const { connections, addStory, incrementShareCount, currentUser, friendUsernames, sendChatMessage } = usePosts();
-  const { triggerHaptic, triggerDownloadWithAd } = useMusic();
+  const { triggerHaptic, triggerDownloadWithAd } = useAdPortal();
   const { toast } = useToast();
   
   const [isDownloading, setIsDownloading] = useState(false);
@@ -88,7 +88,7 @@ export function ShareHub({ isOpen, onClose, post }: ShareHubProps) {
     const assetUrl = post.videoUrl || post.image || post.user.avatar;
     const extension = post.videoUrl ? 'mp4' : 'jpg';
     
-    triggerDownloadWithAd('reel', async () => {
+    triggerDownloadWithAd(post.videoUrl ? 'video' : 'photo', async () => {
       setIsDownloading(true);
       toast({ title: "Node Sync", description: "Preparing high-fidelity archive..." });
       

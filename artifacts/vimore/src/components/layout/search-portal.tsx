@@ -8,40 +8,31 @@ import {
   History, 
   TrendingUp, 
   Users, 
-  Music2, 
   FileText, 
-  ArrowRight,
-  Mic2,
   Trash2,
   Zap,
   ChevronRight,
-  Play,
-  UserPlus,
   Hash,
-  EyeOff,
   Radio
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { usePosts } from "@/context/PostContext";
 import { useLive } from "@/context/LiveContext";
-import { useMusic } from "@/context/MusicContext";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview, adaptiveDebounceMs } from "@/lib/adaptive-media";
 import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 
-type SearchTab = "all" | "people" | "audio" | "nodes";
+type SearchTab = "all" | "people" | "nodes";
 
 export function SearchPortal() {
   const { tier } = useNetwork();
   const router = useRouter();
-  const { isSearchOpen, setSearchOpen, connections, posts, setSelectedPostId, triggerHaptic, settings, searchAllUsers } = usePosts();
+  const { isSearchOpen, setSearchOpen, posts, setSelectedPostId, triggerHaptic, searchAllUsers } = usePosts();
   const { getLiveForUsername } = useLive();
-  const { setTrack, globalSongs } = useMusic();
   
   const [query, setQuery] = useState("");
   const [activeTab, setActiveTab] = useState<SearchTab>("all");
@@ -106,11 +97,6 @@ export function SearchPortal() {
     if (!query.trim()) return null;
     const q = query.toLowerCase();
 
-    const audio = globalSongs.filter(s => 
-      (s.title || "").toLowerCase().includes(q) || 
-      (s.artist || "").toLowerCase().includes(q)
-    );
-
     const qIsExactTag = q.startsWith('#');
     const nodes = posts.filter(p => {
       const matchesContent = (p.content || "").toLowerCase().includes(q);
@@ -134,21 +120,18 @@ export function SearchPortal() {
       const score = (u: any) => (u.isVerified ? 2 : boostedUsernames.has(u.username) ? 1 : 0);
       return score(b) - score(a);
     });
-    return { people: sortedPeople, audio, nodes };
-  }, [query, liveUsers, posts, globalSongs]);
+    return { people: sortedPeople, nodes };
+  }, [query, liveUsers, posts]);
 
-  const handleDeepLink = (type: 'profile' | 'track' | 'post', id: string | number) => {
+  const handleDeepLink = (type: 'profile' | 'post', id: string) => {
     triggerHaptic?.(15);
     saveSearch(query);
     setSearchOpen(false);
 
     if (type === 'profile') {
       router.push(`/profile/${id}`);
-    } else if (type === 'track') {
-      const track = globalSongs.find(s => s.id === id);
-      if (track) setTrack(track);
     } else if (type === 'post') {
-      setSelectedPostId(id as string);
+      setSelectedPostId(id);
     }
   };
 
@@ -221,7 +204,7 @@ export function SearchPortal() {
                 </h3>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {["#BuildingInPublic", "#SonicSignature", "#ViMoreVibes", "#HighVelocity"].map((tag) => (
+                {["#BuildingInPublic", "#ViMoreLive", "#ViMoreVibes", "#HighVelocity"].map((tag) => (
                   <button 
                     key={tag} 
                     className="flex items-center justify-between p-5 bg-white/40 dark:bg-white/5 border border-white/20 rounded-[1.75rem] hover:bg-primary/5 hover:border-primary/20 transition-all group text-left"
@@ -246,7 +229,7 @@ export function SearchPortal() {
               
               {/* Tab Filters */}
               <div className="flex items-center gap-2 p-1 bg-secondary/20 rounded-2xl w-fit">
-                {(["all", "people", "audio", "nodes"] as SearchTab[]).map((tab) => (
+                {(["all", "people", "nodes"] as SearchTab[]).map((tab) => (
                   <button
                     key={tab}
                     onClick={() => { triggerHaptic?.(5); setActiveTab(tab); }}
@@ -335,37 +318,6 @@ export function SearchPortal() {
                 </section>
               )}
 
-              {/* Audio Nodes */}
-              {(activeTab === 'all' || activeTab === 'audio') && filteredResults.audio.length > 0 && (
-                <section className="space-y-4">
-                  <h3 className="text-xs font-black uppercase tracking-widest text-primary flex items-center gap-2 px-1">
-                    <Music2 className="h-4 w-4" /> Sonic Nodes
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {filteredResults.audio.map((track) => (
-                      <div 
-                        key={track.id}
-                        onClick={() => handleDeepLink('track', track.id)}
-                        className="flex items-center gap-4 p-3 bg-white/40 dark:bg-white/5 border border-white/20 rounded-2xl hover:bg-primary/5 hover:border-primary/20 transition-all cursor-pointer group"
-                      >
-                        <div className="relative h-14 w-14 rounded-xl overflow-hidden shrink-0 shadow-lg group-hover:scale-105 transition-transform bg-secondary/30 flex items-center justify-center">
-                          <>
-                              <Image src={track.cover} alt={track.title} fill className="object-cover" />
-                              <div className="absolute inset-0 bg-primary/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                                <Play className="h-6 w-6 text-white fill-current" />
-                              </div>
-                            </>
-                        </div>
-                        <div className="flex flex-col min-w-0">
-                          <span className="font-bold text-sm truncate">{track.title}</span>
-                          <span className="text-[10px] text-muted-foreground font-medium truncate uppercase tracking-widest">{track.artist}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-
               {/* Content Nodes */}
               {(activeTab === 'all' || activeTab === 'nodes') && filteredResults.nodes.length > 0 && (
                 <section className="space-y-4">
@@ -402,7 +354,7 @@ export function SearchPortal() {
               )}
 
               {/* Empty Search State */}
-              {!isSearchingUsers && filteredResults.people.length === 0 && filteredResults.audio.length === 0 && filteredResults.nodes.length === 0 && (
+              {!isSearchingUsers && filteredResults.people.length === 0 && filteredResults.nodes.length === 0 && (
                 <div className="py-20 text-center space-y-6 opacity-40">
                   <div className="h-20 w-20 bg-secondary/30 rounded-full flex items-center justify-center mx-auto">
                     <Zap className="h-10 w-10 text-muted-foreground" />
@@ -418,14 +370,6 @@ export function SearchPortal() {
           )}
         </div>
       </main>
-
-      {/* Mic Trigger Overlay */}
-      <footer className="h-20 px-6 shrink-0 flex items-center justify-center relative z-10">
-        <div className="flex items-center gap-2 text-muted-foreground/40 text-[10px] font-black uppercase tracking-widest">
-          <Mic2 className="h-3.5 w-3.5" />
-          Sonic search coming in next sync
-        </div>
-      </footer>
     </div>
   );
 }

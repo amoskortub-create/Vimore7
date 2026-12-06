@@ -4,8 +4,6 @@ const KEYS = {
   USER:        'vm_offline_user',
   POSTS:       'vm_offline_posts',
   CONNECTIONS: 'vm_offline_connections',
-  SONGS:       'vm_offline_songs',
-  ALBUMS:      'vm_offline_albums',
 };
 
 interface TimestampedEntry<T> {
@@ -47,12 +45,6 @@ export const offlineCache = {
 
   saveConnections: (conns: unknown[])     => save(KEYS.CONNECTIONS, conns),
   getConnections:  ()                     => load<unknown[]>(KEYS.CONNECTIONS, []),
-
-  saveSongs:       (songs: unknown[])     => save(KEYS.SONGS, songs),
-  getSongs:        ()                     => load<unknown[]>(KEYS.SONGS, []),
-
-  saveAlbums:      (albums: unknown[])    => save(KEYS.ALBUMS, albums),
-  getAlbums:       ()                     => load<unknown[]>(KEYS.ALBUMS, []),
 };
 
 // ─── Extended cache helpers ────────────────────────────────────────────────────
@@ -61,7 +53,6 @@ export const OFFLINE_KEYS = {
   // Feeds
   REELS:                'vimore_reels_cache_v1',
   HOME_FEED:            'vimore_feed_cache_v1',
-  MUSIC_PLAYED:         'vimore_music_played_v1',
 
   // Conversations
   MESSAGES_CONTACTS:    'vimore_messages_contacts_v1',
@@ -80,7 +71,6 @@ export const OFFLINE_KEYS = {
   MARKETPLACE_STORES:   'vimore_marketplace_stores_v1',
   STORE_DATA:           'vimore_store_data_v1',
   MTL_DATA:             'vimore_mtl_data_v1',
-  TICKETS:              'vimore_tickets_cache_v1',
 };
 
 /** Save up to maxItems items to localStorage with a timestamp. */
@@ -237,6 +227,10 @@ export function clearAllLocalCaches(): Promise<void> {
       'vimore_product_grid_v1',
       'vimore_search_history',
       'vimore_drafts',
+      'vm_offline_songs',
+      'vm_offline_albums',
+      'vimore_music_played_v1',
+      'vimore_tickets_cache_v1',
     ];
     for (const k of allKeys) {
       try { localStorage.removeItem(k); } catch {}

@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { OnlineIndicator } from "@/components/ui/online-indicator";
-import { useMusic } from "@/context/MusicContext";
 import { usePosts } from "@/context/PostContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { databases, Query, COL, DATABASE_ID, BUCKET, getFileUrl } from "@/lib/appwrite";
@@ -34,11 +33,9 @@ import { getAdaptivePreview } from "@/lib/adaptive-media";
 
 export default function ExplorePage() {
   const router = useRouter();
-  const { currentTrack, isExpanded, triggerHaptic } = useMusic();
-  const { settings, posts, currentUser, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, cancelFriendRequest } = usePosts();
+  const { settings, posts, currentUser, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, cancelFriendRequest, triggerHaptic } = usePosts();
   const { t } = useTranslation();
   const { tier } = useNetwork();
-  const isPlayerActive = currentTrack && !isExpanded;
 
   const [realCreators, setRealCreators] = useState<{
     $id: string;

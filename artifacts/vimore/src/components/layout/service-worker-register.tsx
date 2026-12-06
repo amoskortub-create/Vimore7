@@ -6,7 +6,6 @@ const PRECACHE_ROUTES = [
   "/",
   "/marketplace",
   "/reels",
-  "/music",
   "/messages",
   "/notifications",
   "/menu",
@@ -18,6 +17,21 @@ export function ServiceWorkerRegister() {
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator))
       return;
+
+    const host = window.location.hostname;
+    const isDevOrPreview =
+      process.env.NODE_ENV !== "production" ||
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host.endsWith(".run.app");
+
+    if (isDevOrPreview) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {});
+      return;
+    }
 
     let idleTimer: number | undefined;
     let idleCallbackId: number | undefined;

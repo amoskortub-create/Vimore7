@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { Download, ExternalLink, Share, X } from 'lucide-react';
 import { getAndroidBrowserIntentUrl, getApkDownloadUrl } from '@/lib/apk';
+import { useAdPortal } from '@/context/AdPortalContext';
+import { saveFileToDevice } from '@/lib/utils';
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -26,6 +28,7 @@ export function PwaInstallPrompt() {
   const [apkDownloading, setApkDownloading] = useState(false);
   const [intentUrl, setIntentUrl] = useState<string | null>(null);
   const downloadFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { triggerDownloadWithAd } = useAdPortal();
 
   const apkUrl = getApkDownloadUrl();
 
@@ -149,14 +152,17 @@ export function PwaInstallPrompt() {
     }
   };
 
-  const handleApkInstallClick = () => {
+  const handleApkInstallClick = (e?: React.MouseEvent) => {
+    if (e) e.preventDefault();
     if (downloadFeedbackTimer.current) {
       clearTimeout(downloadFeedbackTimer.current);
     }
-    // Defer UI swap slightly so native <a download> click is never interrupted by unmounting
-    downloadFeedbackTimer.current = setTimeout(() => {
-      setApkDownloading(true);
-    }, 150);
+    triggerDownloadWithAd('apk', async () => {
+      await saveFileToDevice(apkUrl, 'vimore.apk');
+      downloadFeedbackTimer.current = setTimeout(() => {
+        setApkDownloading(true);
+      }, 150);
+    });
   };
 
   const handleDismiss = () => {
@@ -206,17 +212,16 @@ export function PwaInstallPrompt() {
             {isAndroid && (
               <>
                 {' '}
-                <a
-                  href={apkUrl}
-                  download="vimore.apk"
-                  onClick={() => {
+                <button
+                  type="button"
+                  onClick={(e) => {
                     setMode('apk');
-                    handleApkInstallClick();
+                    handleApkInstallClick(e);
                   }}
-                  className="underline text-purple-300 hover:text-white"
+                  className="underline text-purple-300 hover:text-white cursor-pointer"
                 >
                   Or get APK
-                </a>
+                </button>
               </>
             )}
           </p>
@@ -241,14 +246,13 @@ export function PwaInstallPrompt() {
       )}
 
       {mode === 'apk' && !apkDownloading && (
-        <a
-          href={apkUrl}
-          download="vimore.apk"
+        <button
+          type="button"
           onClick={handleApkInstallClick}
-          className="flex-shrink-0 bg-[#9940E5] hover:bg-[#8233cc] text-white text-xs font-semibold px-3 py-2 rounded-lg transition-colors"
+          className="flex-shrink-0 bg-[#9940E5] hover:bg-[#8233cc] text-white text-xs font-semibold px-3 py-2 rounded-lg transition-colors cursor-pointer"
         >
           Install
-        </a>
+        </button>
       )}
 
       {mode === 'apk' && apkDownloading && (

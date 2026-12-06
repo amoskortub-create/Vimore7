@@ -68,7 +68,6 @@ import { usePosts } from "@/context/PostContext";
 import { useLive } from "@/context/LiveContext";
 import { useFeedSignal } from "@/context/FeedSignalContext";
 import { useReelUpload } from "@/context/ReelUploadContext";
-import { useMusic } from "@/context/MusicContext";
 import { CREDIT_LIMITS } from "@/lib/credit-pricing";
 import {
   Select,
@@ -81,8 +80,15 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Progress } from "@/components/ui/progress";
-import { optimizeAndBufferImage } from "@/lib/upload";
-import { BUCKET_IMAGES } from "@/lib/appwrite";
+import { optimizeAndBufferImage, uploadLargeViaClient } from "@/lib/upload";
+import { BUCKET_IMAGES, getFileUrl } from "@/lib/appwrite";
+import {
+  validateAndCompressVideo,
+  readVideoMetadata,
+  MAX_VIDEO_DURATION_SEC,
+  COMPRESS_THRESHOLD_BYTES,
+  MAX_APPWRITE_FILE_BYTES,
+} from "@/lib/video-compress";
 
 interface CreatePostModalProps {
   children: React.ReactNode;
@@ -135,14 +141,13 @@ const imageFilters = [
   { id: "saturate", label: "Vivid", class: "saturate-150" },
 ];
 
-const VIDEO_SIZE_LIMIT = 50 * 1024 * 1024; // 50MB in bytes
+const VIDEO_SIZE_LIMIT = MAX_APPWRITE_FILE_BYTES; // 500MB in bytes
 
 export function CreatePostModal({ children, sharedPost, initialContent, onOpen }: CreatePostModalProps) {
   const router = useRouter();
   const { addPost, currentUser, connections, settings, isFollowing, triggerHaptic, uploadMedia } = usePosts();
   const { openGoLiveFlow } = useLive();
   const { setUploadProgress } = useFeedSignal();
-  const { openCaptureStudio } = useMusic();
   const { startUpload: startReelUpload } = useReelUpload();
   const [isOpen, setIsOpen] = useState(false);
   const [content, setContent] = useState("");
@@ -192,6 +197,9 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
   // Compression State
   const [isCompressing, setIsCompressing] = useState(false);
   const [compressionProgress, setCompressionProgress] = useState(0);
+  const [compressionLabel, setCompressionLabel] = useState("Compressing large video…");
+  const [canSkipCompression, setCanSkipCompression] = useState(false);
+  const compressAbortRef = useRef<AbortController | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
@@ -199,12 +207,8 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const { toast } = useToast();
   
-  const TRUNCATE_LIMIT = 150; 
   const isEliteCreator = currentUser ? parseFollowerCount(currentUser.followers) >= 1000 : false;
-
-  const isLimitedType = selectedTheme.id !== "none" || selectedMedia.length > 0 || mediaType !== null || isPollOpen || isLocked;
-  const currentLimit = isLimitedType ? TRUNCATE_LIMIT : 2000;
-  const isOverLimit = content.length > currentLimit;
+  const isOverLimit = false;
 
   const filteredTagResults = useMemo(() => {
     let base = connections || [];
@@ -238,6 +242,10 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
     if (captionSuggestions.length > 0) { setCaptionSuggestions([]); return; }
     const mediaFile = stagedFiles[0] || stagedReelFile;
     if (!mediaFile) return;
+    if (mediaFile.size > 15 * 1024 * 1024) {
+      toast({ title: 'Write your caption directly', description: 'Large video files skip AI frame scanning to protect device memory.' });
+      return;
+    }
     setIsCaptionLoading(true);
     triggerHaptic(10);
     try {
@@ -353,33 +361,61 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
 
     try {
       if (isVideo) {
-        const file = fileArray[0];
-        const objUrl = URL.createObjectURL(file);
-        const tempVideo = document.createElement('video');
-        tempVideo.preload = 'metadata';
-        tempVideo.src = objUrl;
-        await new Promise<void>(resolve => {
-          const done = () => {
-            tempVideo.onloadedmetadata = null;
-            tempVideo.onerror = null;
-            clearTimeout(timer);
-            resolve();
-          };
-          const timer = setTimeout(done, 3000);
-          tempVideo.onloadedmetadata = done;
-          tempVideo.onerror = done;
-          try { tempVideo.load(); } catch { done(); }
-        });
-        const dur = tempVideo.duration;
-        URL.revokeObjectURL(objUrl);
-        if (Number.isFinite(dur) && dur > 303) {
+        const rawFile = fileArray[0];
+        const { duration: dur } = await readVideoMetadata(rawFile);
+        if (Number.isFinite(dur) && dur > MAX_VIDEO_DURATION_SEC) {
           triggerHaptic(25);
-          toast({ title: "Video Too Long", description: "Videos must be 5 minutes 3 seconds or shorter." });
+          toast({ variant: 'destructive', title: "Video Too Long", description: "Videos must be 2 hours (120 minutes) or shorter." });
           return;
         }
+
+        let finalVideoFile = rawFile;
+        if (rawFile.size > COMPRESS_THRESHOLD_BYTES) {
+          const controller = new AbortController();
+          compressAbortRef.current = controller;
+          setIsCompressing(true);
+          setCompressionProgress(5);
+          setCompressionLabel(`File is ${formatBytes(rawFile.size)} (> 400 MB) — compressing…`);
+          setCanSkipCompression(rawFile.size <= VIDEO_SIZE_LIMIT);
+
+          try {
+            const result = await validateAndCompressVideo(rawFile, {
+              maxDurationSec: MAX_VIDEO_DURATION_SEC,
+              compressThresholdBytes: COMPRESS_THRESHOLD_BYTES,
+              maxFileBytes: VIDEO_SIZE_LIMIT,
+              signal: controller.signal,
+              onProgress: (pct, label) => {
+                setCompressionProgress(Math.round(pct * 100));
+                if (label) setCompressionLabel(label);
+              },
+            });
+            finalVideoFile = result.file;
+            if (result.compressed) {
+              toast({
+                title: "Video Compressed",
+                description: `Reduced from ${formatBytes(result.originalSize)} to ${formatBytes(result.compressedSize)}.`,
+              });
+            }
+          } finally {
+            compressAbortRef.current = null;
+            setIsCompressing(false);
+            setCompressionProgress(0);
+            setCanSkipCompression(false);
+          }
+        }
+
+        if (finalVideoFile.size > VIDEO_SIZE_LIMIT) {
+          toast({
+            variant: 'destructive',
+            title: "File Too Large",
+            description: `Video is ${formatBytes(finalVideoFile.size)}. Maximum Appwrite limit is 500 MB.`,
+          });
+          return;
+        }
+
         setMediaType('video');
-        setStagedFiles([file]);
-        setSelectedMedia([URL.createObjectURL(file)]);
+        setStagedFiles([finalVideoFile]);
+        setSelectedMedia([URL.createObjectURL(finalVideoFile)]);
       } else {
         const prepared = await Promise.all(
           fileArray.slice(0, 6).map(f => optimizeAndBufferImage(f))
@@ -391,8 +427,12 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
       }
       setSelectedTheme(backgroundThemes[0]);
       setShowThemeSelector(false);
-    } catch {
-      toast({ variant: 'destructive', title: 'Could not load media', description: 'Please select the file again.' });
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not prepare media',
+        description: err?.message || 'Please select the file again.',
+      });
     } finally {
       e.target.value = '';
     }
@@ -402,32 +442,17 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
     const file = e.target.files?.[0];
     if (!file || !currentUser) return;
     triggerHaptic(10);
-    const objUrl = URL.createObjectURL(file);
-    const tempVideo = document.createElement('video');
-    tempVideo.preload = 'metadata';
-    tempVideo.src = objUrl;
-    await new Promise<void>(resolve => {
-      const done = () => {
-        tempVideo.onloadedmetadata = null;
-        tempVideo.onerror = null;
-        clearTimeout(timer);
-        resolve();
-      };
-      const timer = setTimeout(done, 3000);
-      tempVideo.onloadedmetadata = done;
-      tempVideo.onerror = done;
-      try { tempVideo.load(); } catch { done(); }
-    });
-    if (Number.isFinite(tempVideo.duration) && tempVideo.duration > 1800) {
+    const { duration: dur } = await readVideoMetadata(file);
+    if (Number.isFinite(dur) && dur > MAX_VIDEO_DURATION_SEC) {
       triggerHaptic(25);
-      URL.revokeObjectURL(objUrl);
-      toast({ title: "Video Too Long", description: "Reel videos must be 30 minutes or shorter." });
+      toast({ variant: 'destructive', title: "Video Too Long", description: "Reel videos must be 2 hours (120 minutes) or shorter." });
       e.target.value = '';
       return;
     }
+    const objUrl = URL.createObjectURL(file);
     setStagedReelFile(file);
     setStagedReelUrl(objUrl);
-    setStagedReelDuration(Number.isFinite(tempVideo.duration) ? tempVideo.duration : 0);
+    setStagedReelDuration(Number.isFinite(dur) ? dur : 0);
     e.target.value = '';
   };
 
@@ -452,7 +477,7 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
     if (stagedReelFile) {
       try {
         toast({ title: "Starting Reel Upload…", description: `${stagedReelFile.name} will upload in the background.` });
-        startReelUpload({
+        void startReelUpload({
           clips: [stagedReelFile],
           totalDuration: stagedReelDuration,
           effect: 'none',
@@ -466,7 +491,7 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
           username: currentUser.username,
           coverBlob: null,
           skipCompression: false,
-        });
+        }).catch(() => {});
         resetForm();
         setIsOpen(false);
       } finally {
@@ -481,9 +506,19 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
       if (total > 0) {
         setUploadProgress(0);
         for (let i = 0; i < total; i++) {
-          const url = await uploadMedia(stagedFiles[i], BUCKET_IMAGES);
-          uploadedUrls.push(url);
-          setUploadProgress(Math.round(((i + 1) / total) * 80));
+          const f = stagedFiles[i];
+          if (mediaType === 'video') {
+            const fileId = await uploadLargeViaClient(f, BUCKET_IMAGES, undefined, {
+              onProgress: (pct) => {
+                setUploadProgress(Math.max(1, Math.round(((i + pct) / total) * 85)));
+              },
+            });
+            uploadedUrls.push(getFileUrl(BUCKET_IMAGES, fileId));
+          } else {
+            const url = await uploadMedia(f, BUCKET_IMAGES);
+            uploadedUrls.push(url);
+            setUploadProgress(Math.round(((i + 1) / total) * 80));
+          }
         }
       } else {
         setUploadProgress(5);
@@ -609,17 +644,30 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
           {isCompressing && (
             <div className="p-6 bg-primary/5 border-b border-primary/10 animate-in slide-in-from-top-4 duration-500">
               <div className="max-w-md mx-auto space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Zap className="h-4 w-4 text-primary animate-pulse" />
-                    <span className="text-[10px] font-black uppercase tracking-widest text-primary">Materializing Vibe...</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Zap className="h-4 w-4 text-primary animate-pulse shrink-0" />
+                    <span className="text-[11px] font-black uppercase tracking-wider text-primary truncate">{compressionLabel}</span>
                   </div>
-                  <span className="text-[10px] font-black text-primary tabular-nums">{Math.round(compressionProgress)}%</span>
+                  <span className="text-[11px] font-black text-primary tabular-nums shrink-0">{Math.round(compressionProgress)}%</span>
                 </div>
                 <Progress value={compressionProgress} className="h-1.5" />
-                <p className="text-[9px] font-bold text-primary/60 uppercase text-center tracking-tighter">
-                  Reducing spatial weight for high-velocity sync
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-bold text-primary/60 uppercase tracking-tight">
+                    Optimizing file over 400 MB for Appwrite 500 MB upload
+                  </p>
+                  {canSkipCompression && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-[10px] font-bold shrink-0"
+                      onClick={() => compressAbortRef.current?.abort()}
+                    >
+                      Use Original
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -682,7 +730,7 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
 
           <div className={cn("px-4 relative min-h-[220px] transition-all duration-300 flex flex-col items-center justify-center p-8", selectedTheme.class)}>
             <div className="relative w-full">
-              <Textarea ref={textareaRef} placeholder={isLimitedType ? "Short vibe... (150 chars max)" : "What's on your mind? (2000 chars max)"} className={cn("border-none focus-visible:ring-0 text-2xl resize-none p-0 min-h-[160px] bg-transparent text-center w-full", selectedTheme.id !== "none" ? "text-white placeholder:text-white/60" : "text-foreground")} value={content} onChange={handleContentChange} autoFocus />
+              <Textarea ref={textareaRef} placeholder={selectedMedia.length > 0 || stagedReelFile ? "Write a caption for your photo or video..." : "What's on your mind?"} className={cn("border-none focus-visible:ring-0 text-xl sm:text-2xl resize-none p-0 min-h-[160px] bg-transparent text-center w-full", selectedTheme.id !== "none" ? "text-white placeholder:text-white/60" : "text-foreground")} value={content} onChange={handleContentChange} autoFocus />
               {showMentionSuggestions && mentionSuggestions.length > 0 && (
                 <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-white dark:bg-card border border-primary/10 rounded-2xl shadow-xl overflow-hidden animate-in slide-in-from-top-2 duration-200">
                   <div className="px-3 py-2 border-b border-primary/5 flex items-center gap-2">
@@ -1000,8 +1048,13 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
             <button onClick={() => fileInputRef.current?.click()} disabled={isPollOpen || mediaType === 'video' || selectedTheme.id !== "none" || isCompressing || !!stagedReelFile} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
               <div className="flex items-center gap-4"><ImageIcon className="h-6 w-6 text-green-500" /><span className="text-base font-medium">Photo</span>{mediaType === 'image' && <span className="text-[10px] text-muted-foreground font-bold ml-auto">{selectedMedia.length}/6</span>}</div>
             </button>
-            <button onClick={() => reelVideoInputRef.current?.click()} disabled={isPollOpen || mediaType === 'video' || !!stagedReelFile} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
-              <div className="flex items-center gap-4"><Video className="h-6 w-6 text-red-500" /><span className="text-base font-medium">Create Reel</span><span className="text-[10px] text-muted-foreground font-bold ml-auto">Upload Video</span></div>
+            <button onClick={() => videoInputRef.current?.click()} disabled={isPollOpen || mediaType === 'image' || selectedTheme.id !== "none" || isCompressing || !!stagedReelFile} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
+              <div className="flex items-center gap-4"><Clapperboard className="h-6 w-6 text-blue-500" /><span className="text-base font-medium">Video</span></div>
+              <span className="text-[10px] text-muted-foreground font-bold">Up to 2h · 500 MB</span>
+            </button>
+            <button onClick={() => reelVideoInputRef.current?.click()} disabled={isPollOpen || mediaType === 'video' || mediaType === 'image' || !!stagedReelFile || isCompressing} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
+              <div className="flex items-center gap-4"><Video className="h-6 w-6 text-red-500" /><span className="text-base font-medium">Create Reel</span></div>
+              <span className="text-[10px] text-muted-foreground font-bold">Up to 2h · 500 MB</span>
             </button>
             <button
               type="button"

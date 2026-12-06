@@ -25,7 +25,6 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePosts, PostComment } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
@@ -42,7 +41,7 @@ interface CommentNodeProps {
 }
 
 export function CommentNode({ comment, postId, onReply, allComments = [], level = 0 }: CommentNodeProps) {
-  const { triggerHaptic } = useMusic();
+  const { triggerHaptic } = usePosts();
   const { t } = useTranslation();
   const { tier } = useNetwork();
   const [isLiked, setIsLiked] = useState(false);

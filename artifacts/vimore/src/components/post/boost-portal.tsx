@@ -21,7 +21,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { CREDIT_PRICES } from "@/lib/credit-pricing";
@@ -29,7 +28,7 @@ import { CREDIT_PRICES } from "@/lib/credit-pricing";
 interface BoostPortalProps {
   children: React.ReactNode;
   nodeId: string;
-  type: 'POST' | 'SONIC';
+  type: 'POST';
 }
 
 const DAY_TIERS = [
@@ -41,7 +40,6 @@ const DAY_TIERS = [
 
 export function BoostPortal({ children, nodeId, type }: BoostPortalProps) {
   const { currentUser, boostNode, triggerHaptic } = usePosts();
-  const { refreshMusicVault } = useMusic();
   const { toast } = useToast();
 
   const [isOpen, setIsOpen] = useState(false);
@@ -49,7 +47,7 @@ export function BoostPortal({ children, nodeId, type }: BoostPortalProps) {
   const [isSyncing, setIsSyncing] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
-  const rate = type === 'SONIC' ? CREDIT_PRICES.musicBoostPerDay : CREDIT_PRICES.postBoostPerDay;
+  const rate = CREDIT_PRICES.postBoostPerDay;
   const totalCost = days * rate;
   const currentBalance = currentUser?.creditBalance ?? currentUser?.diamondBalance ?? 0;
   const hasBalance = currentBalance >= totalCost;
@@ -69,7 +67,6 @@ export function BoostPortal({ children, nodeId, type }: BoostPortalProps) {
 
     try {
       await boostNode(nodeId, days, 'CREDIT', type);
-      if (type === 'SONIC') await refreshMusicVault();
       setIsSuccess(true);
       triggerHaptic(100);
       setTimeout(() => {
@@ -101,10 +98,10 @@ export function BoostPortal({ children, nodeId, type }: BoostPortalProps) {
           <div className="flex items-center justify-between">
             <div>
               <DialogTitle className="text-2xl font-black italic uppercase tracking-tighter text-foreground">
-                {type === 'SONIC' ? 'Boost Track' : 'Boost Post'}
+                Boost Post
               </DialogTitle>
               <p className="text-[10px] font-bold text-primary uppercase tracking-widest mt-0.5">
-                {type === 'SONIC' ? 'Pulse your music into discovery' : 'Amplify your node in the feed'}
+                Amplify your node in the feed
               </p>
             </div>
             <Button variant="ghost" size="icon" className="rounded-full h-10 w-10" onClick={() => handleOpen(false)}>
@@ -124,7 +121,7 @@ export function BoostPortal({ children, nodeId, type }: BoostPortalProps) {
             <div className="space-y-2">
               <h3 className="text-3xl font-black italic uppercase tracking-tighter text-foreground">Boost Active!</h3>
               <p className="text-base font-bold text-muted-foreground">
-                Your {type === 'SONIC' ? 'track' : 'post'} is now live for <span className="text-primary">{days} {days === 1 ? 'day' : 'days'}</span>
+                Your post is now live for <span className="text-primary">{days} {days === 1 ? 'day' : 'days'}</span>
               </p>
               <div className="flex items-center justify-center gap-2 mt-2 bg-primary/5 rounded-2xl px-4 py-2 border border-primary/10">
                 <CheckCircle2 className="h-4 w-4 text-green-500" />
@@ -227,9 +224,7 @@ export function BoostPortal({ children, nodeId, type }: BoostPortalProps) {
                 </div>
                 <ul className="space-y-2">
                   {[
-                    type === 'POST'
-                      ? 'Your post appears every 5 posts in the home feed for non-followers'
-                      : 'Your track appears in the Trending section on the Music page (position randomized each load)',
+                    'Your post appears every 5 posts in the home feed for non-followers',
                     'Your profile is added to Suggested Follows for all users not following you',
                     `Boost runs for exactly ${days} ${days === 1 ? 'day' : 'days'}, then stops automatically`,
                     'No minimum views required — time-based guarantee',

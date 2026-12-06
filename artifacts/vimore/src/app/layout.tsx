@@ -6,7 +6,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { PostProvider } from "@/context/PostContext";
 import { LiveProvider } from "@/context/LiveContext";
 import { CallProvider } from "@/context/CallContext";
-import { MusicProvider } from "@/context/MusicContext";
+import { AdPortalProvider } from "@/context/AdPortalContext";
 import { NotificationProvider } from "@/context/NotificationContext";
 import { LanguageProvider } from "@/context/LanguageContext";
 import { FontScaleWrapper } from "@/components/layout/font-scale-wrapper";
@@ -61,7 +61,7 @@ const JSON_LD_ORGANIZATION = {
       "applicationCategory": "SocialNetworkingApplication",
       "operatingSystem": "Android, iOS, Web",
       "description":
-        "Liberia's premier social marketplace and creator hub — social feeds, music, reels, messaging, and creator monetization in USD and LRD, all in one data-light app.",
+        "Liberia's premier social marketplace and creator hub — social feeds, live streaming, reels, messaging, and creator monetization in USD and LRD, all in one data-light app.",
       "offers": {
         "@type": "Offer",
         "price": "0",
@@ -242,7 +242,7 @@ export default function RootLayout({
                 <CallProvider>
                 <LanguageProvider>
                   <NotificationProvider>
-                    <MusicProvider>
+                    <AdPortalProvider>
                       <ThemeLogic />
                       <FontScaleWrapper>
                         <DiagnosticErrorBoundary title="System Core">
@@ -257,7 +257,7 @@ export default function RootLayout({
                             </AppLoadingGate>
                         </DiagnosticErrorBoundary>
                       </FontScaleWrapper>
-                    </MusicProvider>
+                    </AdPortalProvider>
                   </NotificationProvider>
                 </LanguageProvider>
                 </CallProvider>

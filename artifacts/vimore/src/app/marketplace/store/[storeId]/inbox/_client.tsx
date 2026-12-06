@@ -14,6 +14,14 @@ import { cn } from "@/lib/utils";
 import { authFetch } from "@/lib/auth-fetch";
 import { uploadViaClient, optimizeAndBufferImage } from "@/lib/upload";
 import {
+  VOICE_AUDIO_BITRATE,
+  createCleanVoiceStream,
+  getCleanVoiceStream,
+  getVoiceFileExtension,
+  pickVoiceRecorderMimeType,
+  setNativeVoiceCaptureMode,
+} from "@/lib/voice-audio";
+import {
   ArrowLeft, Store, Loader2, Inbox, Send, Mic, StopCircle,
   ShoppingBag, Paperclip, Play, Pause, X, ChevronLeft,
 } from "lucide-react";
@@ -116,7 +124,27 @@ function ChatPanel({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordingTimeRef = useRef(0);
+  const rawStreamRef = useRef<MediaStream | null>(null);
+  const voiceCleanupRef = useRef<(() => void) | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const releaseVoiceResources = useCallback(() => {
+    voiceCleanupRef.current?.();
+    voiceCleanupRef.current = null;
+    rawStreamRef.current?.getTracks().forEach(t => {
+      try { t.stop(); } catch {}
+    });
+    rawStreamRef.current = null;
+    setNativeVoiceCaptureMode(false, false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      releaseVoiceResources();
+    };
+  }, [releaseVoiceResources]);
 
   const fetchMsgs = useCallback(async () => {
     try {
@@ -202,19 +230,33 @@ function ChatPanel({
 
   const startRecording = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
+      if (typeof MediaRecorder === "undefined") {
+        throw new Error("Voice recording is not supported on this device.");
+      }
+      setNativeVoiceCaptureMode(true, false);
+      const rawStream = await getCleanVoiceStream();
+      rawStreamRef.current = rawStream;
+      const { stream: cleanStream, cleanup } = createCleanVoiceStream(rawStream);
+      voiceCleanupRef.current = cleanup;
+      const mimeType = pickVoiceRecorderMimeType();
+      const mr = new MediaRecorder(cleanStream, {
+        ...(mimeType ? { mimeType } : {}),
+        audioBitsPerSecond: VOICE_AUDIO_BITRATE,
+      });
       chunksRef.current = [];
       mr.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data); };
       mr.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop());
-        const dur = recordingTime;
+        releaseVoiceResources();
+        const dur = recordingTimeRef.current;
+        recordingTimeRef.current = 0;
         setRecordingTime(0);
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+        const actualMimeType = mr.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: actualMimeType });
         if (blob.size < 100) return;
         setSending(true);
         try {
-          const voiceFile = new File([blob], "voice.webm", { type: "audio/webm" });
+          const ext = getVoiceFileExtension(actualMimeType);
+          const voiceFile = new File([blob], `voice-${Date.now()}.${ext}`, { type: actualMimeType });
           const bucketId = BUCKET.VOICE_MESSAGES;
           const fileId = await uploadViaClient(voiceFile, bucketId);
           await sendMsg({
@@ -226,16 +268,24 @@ function ChatPanel({
         } finally { setSending(false); }
       };
       mediaRecorderRef.current = mr;
-      mr.start();
+      mr.start(150);
       setRecording(true);
+      recordingTimeRef.current = 0;
       setRecordingTime(0);
-      timerRef.current = setInterval(() => setRecordingTime(t => t + 1), 1000);
-    } catch { alert("Microphone access denied."); }
+      timerRef.current = setInterval(() => {
+        recordingTimeRef.current += 1;
+        setRecordingTime(recordingTimeRef.current);
+      }, 1000);
+    } catch {
+      releaseVoiceResources();
+      alert("Microphone access denied.");
+    }
   };
 
   const stopRecording = () => {
     if (timerRef.current) clearInterval(timerRef.current);
-    mediaRecorderRef.current?.stop();
+    try { mediaRecorderRef.current?.requestData(); } catch {}
+    if (mediaRecorderRef.current?.state === "recording") mediaRecorderRef.current.stop();
     setRecording(false);
   };
 

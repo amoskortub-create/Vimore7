@@ -3,7 +3,7 @@
 
 import { LiteLink as Link } from "@/components/ui/lite-link";
 import { usePathname } from "next/navigation";
-import { Home, User, MessageCircle, PlusSquare, Compass, Menu, Music2, Bell, Activity, Film, Megaphone, Sparkles, Ticket, Building2, ShoppingBag, Code2, Bot, ShieldAlert, Radio } from "lucide-react";
+import { Home, User, MessageCircle, PlusSquare, Compass, Menu, Bell, Activity, Film, Megaphone, Sparkles, Building2, ShoppingBag, Code2, Bot, ShieldAlert, Radio } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useNotifications, PulseCategory } from "@/context/NotificationContext";
@@ -35,10 +35,8 @@ export function MainNav() {
     { icon: Home, label: t('nav_home'), href: "/", category: "HOME" },
     { icon: Radio, label: "ViMore LIVE", href: "/live", badge: activeLives.length > 0 ? activeLives.length : undefined },
     { icon: Compass, label: t('nav_explore'), href: "/explore" },
-    { icon: Ticket, label: "Tickets", href: "/tickets" },
     { icon: ShoppingBag, label: "Marketplace", href: "/marketplace" },
     { icon: Film, label: t('nav_reels'), href: "/reels" },
-    { icon: Music2, label: t('nav_music'), href: "/music", category: "MUSIC", isHidden: !settings.isMusicEnabled },
     { icon: Bell, label: t('nav_notifications'), href: "/notifications", badge: unreadCount },
     { icon: MessageCircle, label: t('nav_messages'), href: "/messages", category: "MESSAGES", badge: unreadMessageCount > 0 ? unreadMessageCount : undefined },
     { icon: User, label: t('nav_profile'), href: "/profile" },

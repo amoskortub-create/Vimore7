@@ -15,11 +15,18 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useMusic } from "@/context/MusicContext";
 import { usePosts } from "@/context/PostContext";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { optimizeAndBufferImage } from "@/lib/upload";
+import {
+  VOICE_AUDIO_BITRATE,
+  createCleanVoiceStream,
+  getCleanVoiceStream,
+  getVoiceFileExtension,
+  pickVoiceRecorderMimeType,
+  setNativeVoiceCaptureMode,
+} from "@/lib/voice-audio";
 
 interface ChatInputProps {
   onSend: (text: string, options?: { isViewOnce?: boolean; isWorkspace?: boolean; mediaUrl?: string; mediaType?: 'photo' | 'video' | 'voice'; duration?: string; file?: File }) => void;
@@ -42,8 +49,7 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [micPermission, setMicPermission] = useState<'unknown' | 'granted' | 'denied'>('unknown');
 
-  const { triggerHaptic } = useMusic();
-  const { settings } = usePosts();
+  const { settings, triggerHaptic } = usePosts();
   const { toast } = useToast();
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -54,12 +60,23 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
   const recordingChunksRef = useRef<Blob[]>([]);
   const recordingTimerRef = useRef<NodeJS.Timeout | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const voiceCleanupRef = useRef<(() => void) | null>(null);
   const recordingSecondsRef = useRef(0);
+
+  const releaseAudioResources = () => {
+    voiceCleanupRef.current?.();
+    voiceCleanupRef.current = null;
+    streamRef.current?.getTracks().forEach(t => {
+      try { t.stop(); } catch {}
+    });
+    streamRef.current = null;
+    setNativeVoiceCaptureMode(false, false);
+  };
 
   useEffect(() => {
     return () => {
       if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
-      streamRef.current?.getTracks().forEach(t => t.stop());
+      releaseAudioResources();
     };
   }, []);
 
@@ -161,44 +178,35 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
   };
 
   const startRecording = async () => {
-    const legacyGetUserMedia = (navigator as any).getUserMedia
-      || (navigator as any).webkitGetUserMedia
-      || (navigator as any).mozGetUserMedia;
-    const getUserMedia = navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices)
-      || (legacyGetUserMedia
-        ? (constraints: MediaStreamConstraints) => new Promise<MediaStream>((resolve, reject) => legacyGetUserMedia.call(navigator, constraints, resolve, reject))
-        : null);
-
-    if (!getUserMedia || typeof MediaRecorder === 'undefined') {
+    if (typeof MediaRecorder === 'undefined') {
       toast({ variant: "destructive", title: "Not Supported", description: "Your browser does not support voice recording." });
       return;
     }
 
     try {
       triggerHaptic(20);
-      const stream = await getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      streamRef.current = stream;
+      setNativeVoiceCaptureMode(true, false);
+      const rawStream = await getCleanVoiceStream();
+      streamRef.current = rawStream;
       setMicPermission('granted');
 
-      const supportedMimeTypes = [
-        'audio/mp4',
-        'audio/webm;codecs=opus',
-        'audio/webm',
-        'audio/ogg;codecs=opus',
-      ];
-      const mimeType = supportedMimeTypes.find((candidate) => MediaRecorder.isTypeSupported(candidate)) || '';
+      const { stream: cleanStream, cleanup } = createCleanVoiceStream(rawStream);
+      voiceCleanupRef.current = cleanup;
 
-      const recorderOptions = mimeType ? { mimeType } : {};
-      const recorder = new MediaRecorder(stream, recorderOptions);
+      const mimeType = pickVoiceRecorderMimeType();
+      const recorderOptions: MediaRecorderOptions = {
+        ...(mimeType ? { mimeType } : {}),
+        audioBitsPerSecond: VOICE_AUDIO_BITRATE,
+      };
+      const recorder = new MediaRecorder(cleanStream, recorderOptions);
       recordingChunksRef.current = [];
 
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) recordingChunksRef.current.push(e.data);
       };
       recorder.onerror = () => {
-        stream.getTracks().forEach(t => t.stop());
+        if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+        releaseAudioResources();
         setIsRecording(false);
         toast({ variant: 'destructive', title: 'Recording Failed', description: 'The microphone stopped unexpectedly.' });
       };
@@ -217,7 +225,12 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
           stopRecording();
         }
       }, 1000);
-    } catch {
+    } catch (err: any) {
+      releaseAudioResources();
+      if (err?.message?.includes('not support')) {
+        toast({ variant: "destructive", title: "Not Supported", description: err.message });
+        return;
+      }
       setMicPermission('denied');
       toast({
         variant: "destructive",
@@ -239,11 +252,10 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
       const blob = new Blob(chunks, { type: mimeType });
       if (blob.size < 100) {
         toast({ variant: 'destructive', title: 'Recording Empty', description: 'No audio was captured. Please try again.' });
-        streamRef.current?.getTracks().forEach(t => t.stop());
-        streamRef.current = null;
+        releaseAudioResources();
         return;
       }
-      const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
+      const ext = getVoiceFileExtension(mimeType);
       const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: mimeType });
       const url = URL.createObjectURL(blob);
 
@@ -257,8 +269,7 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
       });
       recordingChunksRef.current = [];
 
-      streamRef.current?.getTracks().forEach(t => t.stop());
-      streamRef.current = null;
+      releaseAudioResources();
     };
 
     // Android WebView may hold the last chunk until requestData/stop.
@@ -275,8 +286,7 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
     mediaRecorderRef.current.ondataavailable = null;
     mediaRecorderRef.current.onstop = null;
     try { mediaRecorderRef.current.stop(); } catch { /* ignore */ }
-    streamRef.current?.getTracks().forEach(t => t.stop());
-    streamRef.current = null;
+    releaseAudioResources();
     setIsRecording(false);
     setRecordingSeconds(0);
     recordingSecondsRef.current = 0;

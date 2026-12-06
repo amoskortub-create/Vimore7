@@ -10,6 +10,7 @@ import * as AuthResetPassword from '@/server/api-impl/root/auth/reset-password';
 import * as AuthLookupPhone from '@/server/api-impl/root/auth/lookup-phone';
 import * as AuthCreateProfile from '@/server/api-impl/root/auth/create-profile';
 import * as AccountDelete from '@/server/api-impl/root/account/delete';
+import * as AdvertiseActive from '@/server/api-impl/root/advertise/active';
 import * as AdvertiseSubmit from '@/server/api-impl/root/advertise/submit';
 import * as CronCleanup from '@/server/api-impl/root/cron/cleanup';
 import * as CronExpiryAlerts from '@/server/api-impl/root/cron/expiry-alerts';
@@ -29,8 +30,6 @@ import * as MessagesMarkRead from '@/server/api-impl/root/messages/mark-read';
 import * as MessagesSend from '@/server/api-impl/root/messages/send';
 import * as MessagesViewOnce from '@/server/api-impl/root/messages/view-once';
 import * as Moderate from '@/server/api-impl/root/moderate';
-import * as MusicCatalog from '@/server/api-impl/root/music/catalog';
-import * as MusicStream from '@/server/api-impl/root/music/stream';
 import * as NotificationsDelete from '@/server/api-impl/root/notifications-delete';
 import * as NotificationsList from '@/server/api-impl/root/notifications-list';
 import * as NotificationsMarkRead from '@/server/api-impl/root/notifications-mark-read';
@@ -48,7 +47,6 @@ import * as TransactionBoost from '@/server/api-impl/root/transaction/boost';
 import * as TransactionGift from '@/server/api-impl/root/transaction/gift';
 import * as TransactionLockPost from '@/server/api-impl/root/transaction/lock-post';
 import * as TransactionSubscribe from '@/server/api-impl/root/transaction/subscribe';
-import * as TransactionUnlockMusic from '@/server/api-impl/root/transaction/unlock-music';
 import * as TransactionUnlockPost from '@/server/api-impl/root/transaction/unlock-post';
 import * as TransactionVerify from '@/server/api-impl/root/transaction/verify';
 import * as UploadChunk from '@/server/api-impl/root/upload-chunk';
@@ -108,6 +106,7 @@ const ROUTES: Record<string, Handler> = {
   'auth/lookup-phone': AuthLookupPhone,
   'auth/create-profile': AuthCreateProfile,
   'account/delete': AccountDelete,
+  'advertise/active': AdvertiseActive,
   'advertise/submit': AdvertiseSubmit,
   'cron/cleanup': CronCleanup,
   'cron/expiry-alerts': CronExpiryAlerts,
@@ -126,8 +125,6 @@ const ROUTES: Record<string, Handler> = {
   'messages/send': MessagesSend,
   'messages/view-once': MessagesViewOnce,
   'moderate': Moderate,
-  'music/catalog': MusicCatalog,
-  'music/stream': MusicStream,
   'notifications/delete': NotificationsDelete,
   'notifications/list': NotificationsList,
   'notifications/mark-read': NotificationsMarkRead,
@@ -147,7 +144,6 @@ const ROUTES: Record<string, Handler> = {
   'transaction/gift': TransactionGift,
   'transaction/lock-post': TransactionLockPost,
   'transaction/subscribe': TransactionSubscribe,
-  'transaction/unlock-music': TransactionUnlockMusic,
   'transaction/unlock-post': TransactionUnlockPost,
   'transaction/verify': TransactionVerify,
   'stories/create': StoriesCreate,

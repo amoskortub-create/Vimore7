@@ -23,7 +23,6 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
@@ -42,14 +41,11 @@ import ProfileLoading from "@/app/profile/loading";
 
 export default function SubscriptionsVault() {
   const { currentUser, connections, activeSubscriptions, cancelSubscription, triggerHaptic, isLoading } = usePosts();
-  const { currentTrack, isExpanded } = useMusic();
   const { t } = useTranslation();
   const { toast } = useToast();
   
   const [cancellingUsername, setCancellingUsername] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-
-  const isPlayerActive = currentTrack && !isExpanded;
 
   const subscribedCreators = useMemo(() => {
     if (!currentUser || !connections) return [];

@@ -12,7 +12,6 @@ import {
   Smartphone,
   Info,
   Sparkles,
-  Music2,
   Bell,
   Coins,
   Users,
@@ -36,7 +35,6 @@ import {
   X,
   Megaphone,
   Zap,
-  Ticket,
   ShoppingBag,
   Bot,
   BarChart2,
@@ -55,7 +53,6 @@ import {
   AccordionTrigger 
 } from "@/components/ui/accordion";
 import { useState } from "react";
-import { useMusic } from "@/context/MusicContext";
 import { useNotifications, PulseCategory } from "@/context/NotificationContext";
 import { usePosts } from "@/context/PostContext";
 import { useLive } from "@/context/LiveContext";
@@ -66,13 +63,11 @@ import { useToast } from "@/hooks/use-toast";
 import { NativeAdNode } from "@/components/ad/native-ad-node";
 
 export default function MenuPage() {
-  const { currentTrack, isExpanded } = useMusic();
   const { unreadCount, categoryPulses, clearPulse } = useNotifications();
   const { currentUser, triggerHaptic, logout, chatMessages, receivedRequestUsernames, submitTicket } = usePosts();
   const { activeLives, openGoLiveFlow } = useLive();
   const { t } = useTranslation();
   const { toast } = useToast();
-  const isPlayerActive = currentTrack && !isExpanded;
 
   const isAdmin = currentUser?.role && currentUser.role !== 'USER';
 
@@ -117,11 +112,9 @@ export default function MenuPage() {
     { label: "Explore", icon: Compass, color: "text-sky-500", bg: "bg-sky-50", href: "/explore", dotOnly: true },
     { label: t('nav_reels'), icon: Film, color: "text-rose-500", bg: "bg-rose-50", href: "/reels", dotOnly: true },
     { label: t('menu_signals'), icon: Bell, color: "text-red-500", bg: "bg-red-50", href: "/notifications", badge: unreadCount },
-    { label: t('menu_music_hub'), icon: Music2, color: "text-purple-500", bg: "bg-purple-50", href: "/music", dotOnly: true },
     { label: t('menu_currency_hub'), icon: Coins, color: "text-amber-500", bg: "bg-amber-50", href: "/currency" },
     { label: t('menu_earnings_hub'), icon: TrendingUp, color: "text-green-500", bg: "bg-green-50", href: "/earnings" },
     { label: "Creator Analytics", icon: BarChart2, color: "text-violet-600", bg: "bg-violet-50", href: "/analytics", dotOnly: true },
-    { label: "Event Tickets", icon: Ticket, color: "text-orange-500", bg: "bg-orange-50", href: "/tickets", dotOnly: true },
     { label: "Marketplace", icon: ShoppingBag, color: "text-fuchsia-500", bg: "bg-fuchsia-50", href: "/marketplace" },
     { label: t('menu_star_network'), icon: Star, color: "text-yellow-500", bg: "bg-yellow-50", href: "/referrals" },
     { label: t('menu_community'), icon: Users, color: "text-emerald-500", bg: "bg-emerald-50", href: "/friends", badge: pendingFriendRequests },

@@ -110,7 +110,6 @@ import { Progress } from "@/components/ui/progress";
 import { usePosts } from "@/context/PostContext";
 import { useNotifications } from "@/context/NotificationContext";
 import { useAdminAlerts } from "@/context/AdminAlertsContext";
-import { useMusic } from "@/context/MusicContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { cn } from "@/lib/utils";
 import { BUCKET, toProxyUrl, getFileUrl, databases, DATABASE_ID, COL, Query } from "@/lib/appwrite";
@@ -150,12 +149,10 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { AdminTicketTab } from "@/components/tickets/AdminTicketTab";
-import { AdminCheckTicketTab } from "@/components/tickets/AdminCheckTicketTab";
 import { SecurityEventsTab } from "@/components/admin/SecurityEventsTab";
 import { AdminLiveTab } from "@/components/admin/AdminLiveTab";
 
-type AdminTab = "economy" | "oversight" | "safety" | "campaigns" | "resolution" | "logs" | "staff" | "users" | "broadcast" | "tickets" | "check_ticket" | "treasury" | "referrals" | "knowledge" | "sync" | "verifications" | "security" | "active_users" | "cleanup" | "live";
+type AdminTab = "economy" | "oversight" | "safety" | "resolution" | "logs" | "staff" | "users" | "broadcast" | "treasury" | "referrals" | "knowledge" | "sync" | "verifications" | "security" | "active_users" | "cleanup" | "live";
 
 interface TreasurySnapshot {
   totalUsers: number;
@@ -174,7 +171,7 @@ interface TreasurySnapshot {
 type EconomySubTab = "outbound" | "inbound";
 
 export default function AdminDashboard() {
-  const { withdrawalHistory, paymentRequests, reports, tickets, processWithdrawal, approvePaymentRequest, rejectPaymentRequest, triggerHaptic, posts, settings, updateSettings, auditLogs, addAuditLog, adStats, intelligenceMetrics, connections, campaigns, currentUser, staff, promoteUser, demoteUser, refreshAdminData, addCampaign, deleteCampaign, toggleCampaignStatus, updateUserIdentity, handleReportAction, handleTicketAction, replyToTicket, submitTicket, uploadMedia, isLoading, allUsers, refreshAllUsers, banUser, suspendUser, warnUser, sendAdminBroadcast, broadcastHistory, adminDeleteProduct } = usePosts();
+  const { withdrawalHistory, paymentRequests, reports, tickets, processWithdrawal, approvePaymentRequest, rejectPaymentRequest, triggerHaptic, posts, settings, updateSettings, auditLogs, addAuditLog, adStats, intelligenceMetrics, connections, currentUser, staff, promoteUser, demoteUser, refreshAdminData, updateUserIdentity, handleReportAction, handleTicketAction, replyToTicket, submitTicket, uploadMedia, isLoading, allUsers, refreshAllUsers, banUser, suspendUser, warnUser, sendAdminBroadcast, broadcastHistory, adminDeleteProduct } = usePosts();
   const { t } = useTranslation();
   const { toast } = useToast();
   const {
@@ -347,24 +344,6 @@ export default function AdminDashboard() {
   const [sendingReply, setSendingReply] = useState<string | null>(null);
   const [broadcastSent, setBroadcastSent] = useState<number | null>(null);
 
-  // Campaign Form State
-  const [isCreatingCampaign, setIsCreatingCampaign] = useState(false);
-  const [campaignSubTab, setCampaignSubTab] = useState<'story' | 'download' | 'music' | 'feed' | 'reel'>('story');
-  const [campForm, setCampForm] = useState({
-    title: "",
-    content: "",
-    type: "photo" as "photo" | "video" | "audio",
-    actionUrl: "",
-    actionLabel: "Learn More",
-    placement: "story" as "story" | "download" | "music" | "feed" | "reel",
-    budget: 0,
-    endDate: "",
-    endTime: "",
-  });
-  const [campFile, setCampFile] = useState<File | null>(null);
-  const [campPreview, setCampPreview] = useState<string | null>(null);
-  const campInputRef = useRef<HTMLInputElement>(null);
-
   const [aiShieldCount, setAiShieldCount] = useState<number>(0);
 
   useEffect(() => {
@@ -490,10 +469,10 @@ export default function AdminDashboard() {
   }, [allUsers]);
 
   const availableTabs = useMemo(() => {
-    if (isSuper) return ["economy", "oversight", "treasury", "referrals", "safety", "live", "users", "broadcast", "campaigns", "tickets", "check_ticket", "resolution", "verifications", "logs", "staff", "knowledge", "active_users", "cleanup", "sync", "security"] as AdminTab[];
+    if (isSuper) return ["economy", "oversight", "treasury", "referrals", "safety", "live", "users", "broadcast", "resolution", "verifications", "logs", "staff", "knowledge", "active_users", "cleanup", "sync", "security"] as AdminTab[];
     const tabs: AdminTab[] = ["logs"];
     if (isFinancial) tabs.push("economy", "treasury");
-    if (isModerator) tabs.push("safety", "live", "users", "campaigns", "resolution", "tickets", "check_ticket", "security", "cleanup");
+    if (isModerator) tabs.push("safety", "live", "users", "resolution", "security", "cleanup");
     return tabs;
   }, [isSuper, isFinancial, isModerator]);
 
@@ -621,80 +600,6 @@ export default function AdminDashboard() {
       setPaymentRejectReason("");
     }
   };
-
-
-  const handleCampaignMedia = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      if (file.type.startsWith('audio/')) {
-        setCampFile(file);
-        setCampPreview(null);
-        setCampForm(prev => ({ ...prev, type: 'audio' }));
-      } else if (file.type.startsWith('video/')) {
-        setCampFile(file);
-        setCampPreview(URL.createObjectURL(file));
-        setCampForm(prev => ({ ...prev, type: 'video' }));
-      } else {
-        const prepared = await optimizeAndBufferImage(file);
-        setCampFile(prepared);
-        setCampPreview(URL.createObjectURL(prepared));
-        setCampForm(prev => ({ ...prev, type: 'photo' }));
-      }
-    } finally {
-      e.target.value = '';
-    }
-  };
-
-  const handleLaunchCampaign = async () => {
-    if (!campForm.title || !campForm.content || !campFile) return;
-    setIsCreatingCampaign(true);
-    triggerHaptic(50);
-    try {
-      const mediaUrl = await uploadMedia(campFile);
-      let endDateIso: string | null = null;
-      if (campForm.endDate) {
-        const timeStr = campForm.endTime || "23:59";
-        endDateIso = new Date(`${campForm.endDate}T${timeStr}:00`).toISOString();
-      }
-      await addCampaign({ ...campForm, mediaUrl, placement: campaignSubTab, endDate: endDateIso });
-      toast({ title: "Campaign Created", description: "Your ad campaign is now live." });
-      setCampForm({ title: "", content: "", type: campaignSubTab === 'music' ? 'audio' : campaignSubTab === 'reel' ? 'video' : 'photo', actionUrl: "", actionLabel: "Learn More", placement: campaignSubTab, budget: 0, endDate: "", endTime: "" });
-      setCampFile(null);
-      setCampPreview(null);
-    } catch (e: any) {
-      toast({ variant: "destructive", title: "Failed", description: e.message });
-    } finally {
-      setIsCreatingCampaign(false);
-    }
-  };
-
-  const handleCampaignSubTabChange = (tab: 'story' | 'download' | 'music' | 'feed' | 'reel') => {
-    setCampaignSubTab(tab);
-    setCampForm({ title: "", content: "", type: tab === 'music' ? 'audio' : tab === 'reel' ? 'video' : 'photo', actionUrl: "", actionLabel: "Learn More", placement: tab, budget: 0, endDate: "", endTime: "" });
-    setCampFile(null);
-    setCampPreview(null);
-  };
-
-  // Auto-expire campaigns that have passed their end date
-  // Field stored in Appwrite is `expires_at` (not `end_date`)
-  useEffect(() => {
-    const checkExpiry = () => {
-      const now = new Date();
-      campaigns.forEach((c: any) => {
-        const expiryField = c.expires_at || c.end_date;
-        if (c.is_active && expiryField) {
-          const endDate = new Date(expiryField);
-          if (endDate <= now) {
-            toggleCampaignStatus(c.$id);
-          }
-        }
-      });
-    };
-    checkExpiry();
-    const interval = setInterval(checkExpiry, 60000);
-    return () => clearInterval(interval);
-  }, [campaigns, toggleCampaignStatus]);
 
   const fetchTreasuryData = async () => {
     setIsFetchingTreasury(true);
@@ -933,13 +838,6 @@ export default function AdminDashboard() {
     );
   }
 
-  const QrCode2 = (props: any) => (
-    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/>
-      <path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>
-    </svg>
-  );
-
   const TABS_DATA = {
     economy: { label: "Economy", icon: Coins },
     oversight: { label: "Audit & Restore", icon: ShieldCheck },
@@ -948,9 +846,6 @@ export default function AdminDashboard() {
     safety: { label: "Safety", icon: ShieldAlert },
     users: { label: "Users", icon: GanttChart },
     broadcast: { label: "Broadcast", icon: BellRing },
-    campaigns: { label: "Campaigns", icon: Megaphone },
-    tickets: { label: "Tickets", icon: CalendarClock },
-    check_ticket: { label: "Check Ticket", icon: QrCode2 },
     resolution: { label: "Resol", icon: Hammer },
     logs: { label: "Logs", icon: FileText },
     staff: { label: "Staff", icon: Users },
@@ -1165,13 +1060,13 @@ export default function AdminDashboard() {
             const isActive = activeTab === tab;
             const tabBadge =
               tab === 'economy' ? economyAlerts :
-              (tab === 'resolution' || tab === 'tickets') ? realtimeOpenTickets :
+              tab === 'resolution' ? realtimeOpenTickets :
               0;
             const handleTabClick = () => {
               triggerHaptic(5);
               setActiveTab(tab);
               if (tab === 'economy') resetEconomyBadge();
-              if (tab === 'resolution' || tab === 'tickets') resetTicketsBadge();
+              if (tab === 'resolution') resetTicketsBadge();
             };
             return (
               <button key={tab} onClick={handleTabClick} className={cn("w-full flex items-center gap-4 p-4 rounded-2xl transition-all group relative", isActive ? "bg-primary text-white shadow-xl shadow-primary/10" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground")}>
@@ -2052,288 +1947,6 @@ export default function AdminDashboard() {
               </div>
             );
           })()}
-
-          {activeTab === 'campaigns' && (
-            <div className="space-y-8 animate-in fade-in duration-500">
-              <div className="space-y-1 px-2">
-                <h3 className="text-3xl font-black italic uppercase tracking-tighter">Campaign Hub</h3>
-                <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Create and manage in-app ad campaigns</p>
-              </div>
-
-              {/* Sub-tab selector — horizontal scroll on mobile */}
-              <div className="overflow-x-auto pb-1 -mx-2 px-2">
-                <div className="flex gap-2 bg-secondary/30 p-1.5 rounded-2xl w-max min-w-full">
-                  {([
-                    { key: 'story', label: 'Story Ads', icon: Clapperboard },
-                    { key: 'download', label: 'Download Ads', icon: Download },
-                    { key: 'music', label: 'Music Audio', icon: Music2 },
-                    { key: 'feed', label: 'Feed Post Ads', icon: LayoutGrid },
-                    { key: 'reel', label: 'Reel Video Ads', icon: Film },
-                  ] as const).map(({ key, label, icon: Icon }) => (
-                    <button
-                      key={key}
-                      onClick={() => handleCampaignSubTabChange(key)}
-                      className={cn(
-                        "flex items-center gap-2 px-4 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-widest transition-all whitespace-nowrap flex-shrink-0",
-                        campaignSubTab === key ? "bg-primary text-white shadow-lg shadow-primary/20" : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      <Icon className="h-4 w-4" />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Description for each type */}
-              <div className="px-2">
-                {campaignSubTab === 'story' && (
-                  <div className="p-4 bg-primary/5 border border-primary/10 rounded-2xl flex items-start gap-3">
-                    <Clapperboard className="h-5 w-5 text-primary mt-0.5 shrink-0" />
-                    <div>
-                      <p className="font-bold text-sm">Story Ads</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">These ads appear automatically after every 2 stories a user views. They match the exact full-screen story design with your photo or video and a call-to-action button.</p>
-                    </div>
-                  </div>
-                )}
-                {campaignSubTab === 'download' && (
-                  <div className="p-4 bg-blue-500/5 border border-blue-500/10 rounded-2xl flex items-start gap-3">
-                    <Download className="h-5 w-5 text-blue-500 mt-0.5 shrink-0" />
-                    <div>
-                      <p className="font-bold text-sm">Download Ads</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">These ads show as a 30-second interstitial when a user clicks any download button. One active campaign shows at a time; if multiple exist they rotate. Supports photo and video.</p>
-                    </div>
-                  </div>
-                )}
-                {campaignSubTab === 'music' && (
-                  <div className="p-4 bg-accent/5 border border-accent/10 rounded-2xl flex items-start gap-3">
-                    <Music2 className="h-5 w-5 text-accent mt-0.5 shrink-0" />
-                    <div>
-                      <p className="font-bold text-sm">Music Audio Ads</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">These audio ads play automatically after every 2 songs. Users cannot skip to another song until the audio finishes. Upload an audio file — maximum 45 seconds long.</p>
-                    </div>
-                  </div>
-                )}
-                {campaignSubTab === 'feed' && (
-                  <div className="p-4 bg-emerald-500/5 border border-emerald-500/10 rounded-2xl flex items-start gap-3">
-                    <LayoutGrid className="h-5 w-5 text-emerald-500 mt-0.5 shrink-0" />
-                    <div>
-                      <p className="font-bold text-sm">Feed Post Ads</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">Photo ads that appear directly in the home feed every 3 posts, looking exactly like a regular post. Only shows your title, description, and a call-to-action button — no likes, comments, share, or download.</p>
-                    </div>
-                  </div>
-                )}
-                {campaignSubTab === 'reel' && (
-                  <div className="p-4 bg-rose-500/5 border border-rose-500/10 rounded-2xl flex items-start gap-3">
-                    <Film className="h-5 w-5 text-rose-500 mt-0.5 shrink-0" />
-                    <div>
-                      <p className="font-bold text-sm">Reel Video Ads</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">Video ads that appear in the Reels page exactly like a real reel, every 3 reels. Only shows your title, description, and a call-to-action button — no likes, comments, share, or download.</p>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                {/* Creation Form */}
-                <Card className="lg:col-span-1 bg-card/40 border-border rounded-[2.5rem] p-8 space-y-5 shadow-xl relative overflow-hidden">
-                  <div className="absolute top-0 right-0 p-6 opacity-5"><Megaphone className="h-24 w-24" /></div>
-                  <div className="space-y-1 relative z-10">
-                    <h4 className="text-xl font-black italic uppercase tracking-tighter">
-                      {campaignSubTab === 'story' ? 'New Story Ad' : campaignSubTab === 'download' ? 'New Download Ad' : campaignSubTab === 'music' ? 'New Music Audio Ad' : campaignSubTab === 'feed' ? 'New Feed Post Ad' : 'New Reel Video Ad'}
-                    </h4>
-                    <p className="text-[10px] font-bold text-muted-foreground uppercase">
-                      {campaignSubTab === 'music' ? 'Upload audio (max 45 sec)' : campaignSubTab === 'reel' ? 'Upload video only' : 'Upload photo or video'}
-                    </p>
-                  </div>
-                  
-                  <div className="space-y-4 relative z-10">
-                    <div className="space-y-2">
-                      <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Ad Title</Label>
-                      <Input value={campForm.title} onChange={(e) => setCampForm({...campForm, title: e.target.value})} className="h-12 bg-secondary/30 border-none rounded-xl font-bold" placeholder="Your brand message..." />
-                    </div>
-                    <div className="space-y-2">
-                      <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Description</Label>
-                      <Textarea value={campForm.content} onChange={(e) => setCampForm({...campForm, content: e.target.value})} className="bg-secondary/30 border-none rounded-xl font-medium min-h-[80px] resize-none" placeholder="Tell users about your offer..." />
-                    </div>
-                    
-                    <div className="space-y-2">
-                      <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Budget (USD)</Label>
-                      <Input type="number" min={0} value={campForm.budget} onChange={(e) => setCampForm({...campForm, budget: parseFloat(e.target.value) || 0})} className="h-11 bg-secondary/30 border-none rounded-xl font-bold text-sm" placeholder="0.00" />
-                    </div>
-
-                    {campaignSubTab !== 'music' && (
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-2">
-                          <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Link URL</Label>
-                          <Input value={campForm.actionUrl} onChange={(e) => setCampForm({...campForm, actionUrl: e.target.value})} className="h-11 bg-secondary/30 border-none rounded-xl font-bold text-sm" placeholder="https://..." />
-                        </div>
-                        <div className="space-y-2">
-                          <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Button Text</Label>
-                          <Input value={campForm.actionLabel} onChange={(e) => setCampForm({...campForm, actionLabel: e.target.value})} className="h-11 bg-secondary/30 border-none rounded-xl font-bold text-sm" />
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="space-y-2">
-                      <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">
-                        {campaignSubTab === 'music' ? 'Audio File (MP3, max 45s)' : campaignSubTab === 'reel' ? 'Video File' : 'Photo or Video'}
-                      </Label>
-                      <div
-                        className="relative rounded-2xl bg-secondary/30 border-2 border-dashed border-primary/10 flex flex-col items-center justify-center cursor-pointer group hover:border-primary/30 transition-all overflow-hidden"
-                        style={{ minHeight: campaignSubTab === 'music' ? '80px' : '140px' }}
-                        onClick={() => campInputRef.current?.click()}
-                      >
-                        {campPreview && campForm.type !== 'audio' ? (
-                          <>
-                            {campForm.type === 'video'
-                              ? <video src={campPreview} className="w-full h-full object-cover" autoPlay loop muted />
-                              : <Image src={campPreview} alt="Preview" fill className="object-cover" />
-                            }
-                            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><RefreshCcw className="h-6 w-6 text-white" /></div>
-                          </>
-                        ) : campFile && campForm.type === 'audio' ? (
-                          <div className="flex flex-col items-center gap-2 py-4">
-                            <Music2 className="h-8 w-8 text-primary" />
-                            <span className="text-[10px] font-black uppercase text-primary">{campFile.name}</span>
-                          </div>
-                        ) : (
-                          <div className="flex flex-col items-center gap-2 opacity-40 group-hover:opacity-100 transition-opacity py-5">
-                            <Upload className="h-6 w-6" />
-                            <span className="text-[9px] font-black uppercase">
-                              {campaignSubTab === 'music' ? 'Upload Audio File' : campaignSubTab === 'reel' ? 'Upload Video' : 'Upload Photo or Video'}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                      <input
-                        type="file"
-                        ref={campInputRef}
-                        className="hidden"
-                        accept={campaignSubTab === 'music' ? 'audio/*' : campaignSubTab === 'reel' ? 'video/*' : 'image/*,video/*'}
-                        onChange={handleCampaignMedia}
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">End Date & Time (optional)</Label>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="relative">
-                          <CalendarClock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-                          <Input
-                            type="date"
-                            value={campForm.endDate}
-                            onChange={(e) => setCampForm({...campForm, endDate: e.target.value})}
-                            min={new Date().toISOString().split('T')[0]}
-                            className="h-11 bg-secondary/30 border-none rounded-xl font-bold text-sm pl-9"
-                          />
-                        </div>
-                        <Input
-                          type="time"
-                          value={campForm.endTime}
-                          onChange={(e) => setCampForm({...campForm, endTime: e.target.value})}
-                          className="h-11 bg-secondary/30 border-none rounded-xl font-bold text-sm"
-                          disabled={!campForm.endDate}
-                        />
-                      </div>
-                      {campForm.endDate && (
-                        <p className="text-[10px] text-muted-foreground ml-1">Campaign will auto-off on {new Date(`${campForm.endDate}T${campForm.endTime || "23:59"}:00`).toLocaleString()}</p>
-                      )}
-                    </div>
-
-                    <Button
-                      className="w-full h-14 rounded-2xl bg-primary text-primary-foreground font-black italic uppercase tracking-widest shadow-xl shadow-primary/20"
-                      disabled={isCreatingCampaign || !campForm.title || !campFile}
-                      onClick={handleLaunchCampaign}
-                    >
-                      {isCreatingCampaign ? <Loader2 className="h-5 w-5 animate-spin mr-2" /> : <Zap className="h-5 w-5 mr-2" />}
-                      Launch Campaign
-                    </Button>
-                  </div>
-                </Card>
-
-                {/* Campaign List */}
-                <Card className="lg:col-span-2 bg-card/40 border-border rounded-[2.5rem] overflow-hidden shadow-xl flex flex-col">
-                  <div className="p-8 border-b border-border flex items-center justify-between">
-                    <div className="space-y-1">
-                      <h4 className="text-xl font-black italic uppercase tracking-tighter">Active Campaigns</h4>
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase">
-                        {campaignSubTab === 'story' ? 'Story ad placements' : campaignSubTab === 'download' ? 'Download interstitials' : campaignSubTab === 'music' ? 'Music audio spots' : campaignSubTab === 'feed' ? 'Home feed post ads' : 'Reel video ads'}
-                      </p>
-                    </div>
-                    <Badge className="bg-primary text-primary-foreground border-none font-black h-5 px-3 uppercase tracking-tighter">
-                      {campaigns.filter((c: any) => c.placement === campaignSubTab).length} ADS
-                    </Badge>
-                  </div>
-                  <ScrollArea className="flex-1">
-                    <div className="p-6 grid grid-cols-1 gap-4">
-                      {campaigns
-                        .filter((c: any) => c.placement === campaignSubTab)
-                        .map((c: any) => (
-                        <div key={c.$id} className="p-4 bg-secondary/20 rounded-3xl border border-white/5 flex items-center gap-5 group hover:bg-secondary/30 transition-all">
-                          <div className="relative h-16 w-16 rounded-xl overflow-hidden shrink-0 shadow-lg bg-secondary/30 flex items-center justify-center">
-                            {c.type === 'audio' ? (
-                              <Music2 className="h-7 w-7 text-primary" />
-                            ) : c.type === 'video' ? (
-                              c.media_url ? <video src={c.media_url} className="w-full h-full object-cover" muted /> : <Video className="h-7 w-7 text-muted-foreground" />
-                            ) : (
-                              c.media_url ? <Image src={c.media_url} alt="Campaign" fill referrerPolicy="no-referrer" className="object-cover" /> : <ImageIcon className="h-7 w-7 text-muted-foreground" />
-                            )}
-                          </div>
-                          <div className="flex-1 min-w-0 space-y-1.5">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <h5 className="font-bold text-sm truncate">{c.title}</h5>
-                              <Badge className={cn("text-[8px] font-black uppercase h-4 px-1.5 border-none", c.is_active ? "bg-green-500 text-white" : "bg-zinc-500 text-white")}>
-                                {c.is_active ? 'LIVE' : 'PAUSED'}
-                              </Badge>
-                              <Badge variant="outline" className="text-[8px] font-black uppercase h-4 px-1.5 border-primary/20 text-primary">
-                                {c.type || 'photo'}
-                              </Badge>
-                            </div>
-                            <p className="text-xs text-muted-foreground line-clamp-1">{c.content}</p>
-                            <div className="flex items-center gap-3 pt-0.5 flex-wrap">
-                              <div className="flex items-center gap-1.5 bg-primary/10 rounded-lg px-2 py-0.5">
-                                <Eye className="h-3 w-3 text-primary" />
-                                <span className="text-[10px] font-black text-primary tabular-nums">{(c.impressions || 0).toLocaleString()} views</span>
-                              </div>
-                              <div className="flex items-center gap-1.5 bg-accent/10 rounded-lg px-2 py-0.5">
-                                <MousePointerClick className="h-3 w-3 text-accent" />
-                                <span className="text-[10px] font-black text-accent tabular-nums">{(c.clicks || 0).toLocaleString()} clicks</span>
-                              </div>
-                              {(c.impressions || 0) > 0 && (
-                                <span className="text-[10px] font-black text-muted-foreground">
-                                  CTR: {(((c.clicks || 0) / (c.impressions || 1)) * 100).toFixed(1)}%
-                                </span>
-                              )}
-                            </div>
-                            {(c.expires_at || c.end_date) && (
-                              <div className={cn("flex items-center gap-1.5 mt-0.5", new Date(c.expires_at || c.end_date) <= new Date() ? "text-destructive" : "text-muted-foreground")}>
-                                <CalendarClock className="h-3 w-3 shrink-0" />
-                                <span className="text-[10px] font-black">
-                                  {new Date(c.expires_at || c.end_date) <= new Date() ? "Expired: " : "Ends: "}
-                                  {new Date(c.expires_at || c.end_date).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Switch checked={!!c.is_active} onCheckedChange={() => toggleCampaignStatus(c.$id)} />
-                            <Button variant="ghost" size="icon" className="h-9 w-9 rounded-xl text-muted-foreground hover:text-destructive" onClick={() => { triggerHaptic(50); deleteCampaign(c.$id); }}><Trash2 className="h-4 w-4" /></Button>
-                          </div>
-                        </div>
-                      ))}
-                      {campaigns.filter((c: any) => c.placement === campaignSubTab).length === 0 && (
-                        <div className="py-24 text-center opacity-40 italic text-xs uppercase font-black">No campaigns yet — create one to get started</div>
-                      )}
-                    </div>
-                  </ScrollArea>
-                </Card>
-              </div>
-            </div>
-          )}
-
-
-
 
           {activeTab === 'safety' && (
             <div className="space-y-6 animate-in fade-in duration-500">
@@ -3230,14 +2843,6 @@ export default function AdminDashboard() {
 
               <p className="text-[9px] font-black uppercase tracking-[0.4em] text-muted-foreground/40 text-center">Each referral awards 5,000 Stars to the referrer. Join links are generated dynamically per user.</p>
             </div>
-          )}
-
-          {activeTab === 'tickets' && (
-            <AdminTicketTab currentUserId={currentUser?.$id || ''} />
-          )}
-
-          {activeTab === 'check_ticket' && (
-            <AdminCheckTicketTab />
           )}
 
           {activeTab === 'treasury' && (
@@ -4223,13 +3828,13 @@ export default function AdminDashboard() {
             const isTabActive = activeTab === tab;
             const mobileBadge =
               tab === 'economy' ? economyAlerts :
-              (tab === 'resolution' || tab === 'tickets') ? realtimeOpenTickets :
+              tab === 'resolution' ? realtimeOpenTickets :
               0;
             const handleMobileTabClick = () => {
               triggerHaptic(5);
               setActiveTab(tab);
               if (tab === 'economy') resetEconomyBadge();
-              if (tab === 'resolution' || tab === 'tickets') resetTicketsBadge();
+              if (tab === 'resolution') resetTicketsBadge();
             };
             return (
               <button

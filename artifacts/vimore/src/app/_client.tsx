@@ -13,10 +13,9 @@ import { SuggestedFollows } from "@/components/feed/suggested-follows";
 import { RightSidebar } from "@/components/layout/right-sidebar";
 import { MainNav } from "@/components/layout/main-nav";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { cn } from "@/lib/utils";
-import { Rocket, Loader2, Mail, ChevronDown, WifiOff, CheckCircle2, Zap, Play, Music2, Sparkles, Store } from "lucide-react";
+import { Rocket, Loader2, Mail, ChevronDown, WifiOff, CheckCircle2, Sparkles, Store } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { account } from "@/lib/appwrite";
 import { Button } from "@/components/ui/button";
@@ -28,6 +27,13 @@ import { cached } from "@/lib/client-cache";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { LiveFollowerBanner, LiveHomeCarousel } from "@/components/live/LivePreviewWidgets";
+import {
+  buildRandomAdSlots,
+  isCampaignActiveAndValid,
+  isCampaignVideo,
+  matchesAdPlacement,
+  pickCampaignForSlot,
+} from "@/lib/ad-placement";
 
 function seededShuffle<T>(arr: T[], seed: number): T[] {
   const result = [...arr];
@@ -38,79 +44,6 @@ function seededShuffle<T>(arr: T[], seed: number): T[] {
     [result[i], result[j]] = [result[j], result[i]];
   }
   return result;
-}
-
-function FeedMusicStrip() {
-  const { globalSongs, playCollection, triggerHaptic } = useMusic();
-  const { tier } = useNetwork();
-  const router = useRouter();
-  const seed = useRef(Math.floor(Math.random() * 0x7fffffff));
-
-  const boostedTracks = useMemo(() => {
-    const boosted = globalSongs.filter((s) => s.isBoosted);
-    return seededShuffle(boosted, seed.current).slice(0, 10);
-  }, [globalSongs]);
-
-  if (boostedTracks.length === 0) return null;
-
-  const handlePlay = (idx: number) => {
-    triggerHaptic(20);
-    playCollection(boostedTracks, idx);
-    router.push("/music");
-  };
-
-  return (
-    <div className="bg-white dark:bg-card rounded-[2rem] overflow-hidden border border-border/40 shadow-sm">
-      <div className="px-4 pt-4 pb-2 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="h-7 w-7 rounded-xl bg-gradient-to-br from-primary to-purple-600 flex items-center justify-center shadow">
-            <Zap className="h-3.5 w-3.5 text-white fill-white" />
-          </div>
-          <div>
-            <p className="text-[12px] font-black uppercase tracking-tight leading-none">Trending Music</p>
-            <p className="text-[9px] font-black text-primary uppercase tracking-widest mt-0.5">Boosted Tracks</p>
-          </div>
-        </div>
-        <Link href="/music" className="text-[10px] font-black text-primary uppercase tracking-widest hover:underline">
-          See All
-        </Link>
-      </div>
-      <div className="overflow-x-auto pb-4 pt-2 px-4 scrollbar-none">
-        <div className="flex gap-3 w-max">
-          {boostedTracks.map((track, idx) => (
-            <button
-              key={track.id}
-              onClick={() => handlePlay(idx)}
-              className="flex flex-col items-start w-[120px] group active:scale-95 transition-transform"
-            >
-              <div className="relative w-[120px] h-[120px] rounded-2xl overflow-hidden bg-muted mb-2 shadow-sm">
-                {track.cover ? (
-                  <Image src={getAdaptivePreview(track.cover, 'thumb', tier) || track.cover} alt={track.title} fill className="object-cover" sizes="120px" />
-                ) : (
-                  <div className="w-full h-full bg-gradient-to-br from-primary/30 to-purple-900/30 flex items-center justify-center">
-                    <Music2 className="w-8 h-8 text-primary/60" />
-                  </div>
-                )}
-                <div className="absolute inset-0 bg-black/10 group-active:bg-black/30 transition-colors" />
-                <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                  <div className="w-9 h-9 rounded-full bg-white/90 flex items-center justify-center shadow-lg">
-                    <Play className="w-4 h-4 text-primary fill-primary ml-0.5" />
-                  </div>
-                </div>
-                <div className="absolute bottom-1.5 left-1.5">
-                  <span className="text-[7px] font-black uppercase tracking-widest bg-primary text-white px-1.5 py-0.5 rounded-full flex items-center gap-0.5">
-                    <Zap className="w-2 h-2 fill-white" /> HOT
-                  </span>
-                </div>
-              </div>
-              <p className="text-[11px] font-black truncate w-full text-left leading-tight">{track.title}</p>
-              <p className="text-[10px] text-muted-foreground truncate w-full text-left">{track.artist}</p>
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function FeedStoreStrip() {
@@ -257,7 +190,6 @@ export default function Home() {
   const router = useRouter();
   const { t } = useTranslation();
   const { posts, campaigns, isLoading, initError, followingUsernames, followingUserIds, friendUsernames, seenPostIds, isAuthenticated, isOffline, currentUser, triggerHaptic, loadMoreFeed, hasMoreFeed, isFeedLoading, settings, blockedUsernames, mutedUserNames } = usePosts();
-  const { currentTrack, isExpanded } = useMusic();
   const { tier } = useNetwork();
   const { newFollowingPostsCount, clearNewPosts, uploadProgress } = useFeedSignal();
   const [isStoryModalOpen, setIsStoryModalOpen] = useState(false);
@@ -288,7 +220,6 @@ export default function Home() {
     userId: string;
     storePos: number;
     suggestPos: number;
-    musicPos: number;
   } | null>(null);
   const feedRelationsRef = useRef<{
     userId: string;
@@ -312,8 +243,6 @@ export default function Home() {
       friends: new Set(friendUsernames),
     };
   }
-
-  const isPlayerActive = currentTrack && !isExpanded;
 
   useEffect(() => {
     if (!isLoading && sessionSeen.current.size === 0) {
@@ -449,7 +378,7 @@ export default function Home() {
   }, [visiblePosts, currentUser?.$id, currentUser?.username, followingUsernames.size, followingUserIds.size]);
 
   const shuffledFeedCampaigns = useMemo(() => {
-    const active = campaigns.filter((c: any) => c.is_active && c.placement === 'feed');
+    const active = campaigns.filter((c: any) => isCampaignActiveAndValid(c) && matchesAdPlacement(c, 'feed'));
     return seededShuffle(active, feedSessionSeedRef.current + 3);
   }, [campaigns]);
 
@@ -463,8 +392,8 @@ export default function Home() {
     let boostedReelIdx = 0;
     let campaignIdx = 0;
     let suggestionsInserted = false;
-    let musicStripInserted = false;
     let storeStripInserted = false;
+    const adSlots = buildRandomAdSlots(organicSorted.length, feedSessionSeedRef.current, 2, 5);
 
     const seededUnit = (slot: number) => {
       const h = ((feedSessionSeedRef.current ^ (slot * 2654435761)) >>> 0) % 1000;
@@ -480,10 +409,9 @@ export default function Home() {
         userId,
         storePos: 3 + Math.floor(seededUnit(101) * Math.max(1, third - 3)),
         suggestPos: third + Math.floor(seededUnit(102) * Math.max(1, third)),
-        musicPos: third * 2 + Math.floor(seededUnit(103) * Math.max(1, third)),
       };
     }
-    const { storePos, suggestPos, musicPos } = feedInsertionPositionsRef.current;
+    const { storePos, suggestPos } = feedInsertionPositionsRef.current;
 
     for (let i = 0; i < organicSorted.length; i++) {
       const item = organicSorted[i];
@@ -500,15 +428,14 @@ export default function Home() {
         result.push({ type: 'suggestions', id: 'suggested-follows-rand' });
         suggestionsInserted = true;
       }
-      if (totalOrganicCount >= musicPos && !musicStripInserted) {
-        result.push({ type: 'music-strip', id: 'music-strip-rand' });
-        musicStripInserted = true;
-      }
 
-      // Ads come in their same randomized slots (not subject to 80% following filter)
-      if (totalOrganicCount % 3 === 0 && shuffledFeedCampaigns.length > 0) {
-        result.push({ type: 'campaign', data: shuffledFeedCampaigns[campaignIdx % shuffledFeedCampaigns.length] });
-        campaignIdx++;
+      // Ads come in synchronized randomized slots across Home Feed & Reels
+      if (adSlots.has(totalOrganicCount) && shuffledFeedCampaigns.length > 0) {
+        const chosen = pickCampaignForSlot(shuffledFeedCampaigns, campaignIdx, feedSessionSeedRef.current);
+        if (chosen) {
+          result.push({ type: 'campaign', data: chosen });
+          campaignIdx++;
+        }
       }
 
       // Boosted posts/reels come in their same stable random positions
@@ -658,8 +585,6 @@ export default function Home() {
                 {feedItems.map((item, idx) => {
                   if (item.type === 'suggestions') return <SuggestedFollows key={item.id} />;
 
-                  if (item.type === 'music-strip') return <FeedMusicStrip key={item.id} />;
-
                   if (item.type === 'store-strip') return <FeedStoreStrip key={item.id} />;
 
                   if (item.type === 'load-trigger') {
@@ -667,22 +592,23 @@ export default function Home() {
                   }
 
                   if (item.type === 'campaign') {
+                    const isVid = isCampaignVideo(item.data);
                     return (
                       <PostCard
                         key={`campaign-${item.data.$id}-${idx}`}
                         $id={item.data.$id}
                         isCampaign={true}
                         user={{ name: "ViMore Official", username: "vimore", avatar: "/icon.svg", isVerified: true, role: "Global Node" }}
-                        content={item.data.content}
-                        image={item.data.type === 'photo' ? item.data.media_url : undefined}
-                        videoUrl={item.data.type === 'video' ? item.data.media_url : undefined}
-                        campaignTitle={item.data.title}
+                        content={item.data.content || item.data.details || ''}
+                        image={!isVid ? item.data.media_url : undefined}
+                        videoUrl={isVid ? item.data.media_url : undefined}
+                        campaignTitle={item.data.title || item.data.business_name}
                         actionUrl={item.data.action_url}
                         actionLabel={item.data.action_label}
-                        likes={1420}
+                        likes={item.data.impressions || 0}
                         unlikes={0}
                         comments={0}
-                        views={0}
+                        views={item.data.impressions || 0}
                         time="Now"
                       />
                     );

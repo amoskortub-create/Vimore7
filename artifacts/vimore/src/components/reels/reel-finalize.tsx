@@ -178,7 +178,7 @@ export function ReelFinalize({
           <div className="flex-1 flex flex-col gap-2">
             <textarea
               value={caption}
-              onChange={e => setCaption(e.target.value.slice(0, 2200))}
+              onChange={e => setCaption(e.target.value)}
               placeholder="Write a caption…"
               rows={5}
               className="w-full flex-1 bg-transparent text-white text-sm placeholder:text-white/25 outline-none resize-none leading-relaxed"

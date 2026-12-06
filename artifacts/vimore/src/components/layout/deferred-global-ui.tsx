@@ -7,24 +7,8 @@ const CallExperience = dynamic(
   () => import("@/components/calls/CallExperience").then((m) => m.CallExperience),
   { ssr: false }
 );
-const MusicPlayer = dynamic(
-  () => import("@/components/music/music-player").then((m) => m.MusicPlayer),
-  { ssr: false }
-);
-const AlbumDetail = dynamic(
-  () => import("@/components/music/album-detail").then((m) => m.AlbumDetail),
-  { ssr: false }
-);
-const PlaylistDetail = dynamic(
-  () => import("@/components/music/playlist-detail").then((m) => m.PlaylistDetail),
-  { ssr: false }
-);
 const AdPortal = dynamic(
   () => import("@/components/ad/ad-portal").then((m) => m.AdPortal),
-  { ssr: false }
-);
-const MusicAdPortal = dynamic(
-  () => import("@/components/music/interstitial-portal").then((m) => m.MusicAdPortal),
   { ssr: false }
 );
 const PostPortal = dynamic(
@@ -126,11 +110,7 @@ export function DeferredGlobalPortals() {
     <>
       <PwaInstallPrompt />
       <SwUpdateNotifier />
-      <MusicPlayer />
-      <AlbumDetail />
-      <PlaylistDetail />
       <AdPortal />
-      <MusicAdPortal />
       <PostPortal />
       <ImageViewerPortal />
       <VideoViewerPortal />

@@ -20,7 +20,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useNotifications } from "@/context/NotificationContext";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -30,14 +29,11 @@ import { CREDIT_PRICES } from "@/lib/credit-pricing";
 
 export default function VerificationHub() {
   const { currentUser, verifyUser, triggerHaptic, isLoading } = usePosts();
-  const { currentTrack, isExpanded } = useMusic();
   const { addSignal } = useNotifications();
   const { toast } = useToast();
 
   const [currencyChoice, setCurrencyChoice] = useState<'DIAMOND' | 'STAR'>('DIAMOND');
   const [isVerifying, setIsVerifying] = useState(false);
-
-  const isPlayerActive = currentTrack && !isExpanded;
 
   // Keep the credit price fixed for every verification purchase.
   const isRenewal = !!(currentUser && currentUser.hasEverBeenVerified && !currentUser.isVerified);

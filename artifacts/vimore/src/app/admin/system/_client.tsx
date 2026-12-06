@@ -136,9 +136,8 @@ export default function SystemPage() {
         count,
       }));
 
-      const [postsRes, tracksRes, msgsRes, storiesRes, reelsRes, productsRes] = await Promise.all([
+      const [postsRes, msgsRes, storiesRes, reelsRes, productsRes] = await Promise.all([
         databases.listDocuments(DATABASE_ID, COL.POSTS, [Query.limit(1)]),
-        databases.listDocuments(DATABASE_ID, COL.TRACKS, [Query.limit(1)]).catch(() => ({ total: 0 })),
         databases.listDocuments(DATABASE_ID, COL.MESSAGES, [Query.limit(1)]).catch(() => ({ total: 0 })),
         databases.listDocuments(DATABASE_ID, COL.STORIES, [Query.limit(1)]).catch(() => ({ total: 0 })),
         databases.listDocuments(DATABASE_ID, COL.POSTS, [
@@ -151,7 +150,6 @@ export default function SystemPage() {
       const mostUsedPages: PageStat[] = [
         { page: "Home Feed", count: (postsRes as any).total || 0, icon: "🏠" },
         { page: "Messages", count: (msgsRes as any).total || 0, icon: "💬" },
-        { page: "Music", count: (tracksRes as any).total || 0, icon: "🎵" },
         { page: "Stories", count: (storiesRes as any).total || 0, icon: "⚡" },
         { page: "Reels", count: (reelsRes as any).total || 0, icon: "🎬" },
         { page: "Marketplace", count: (productsRes as any).total || 0, icon: "🛒" },

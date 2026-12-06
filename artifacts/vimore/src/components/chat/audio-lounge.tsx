@@ -17,7 +17,6 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Connection, usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 
 interface AudioLoungeProps {
   contact: Connection;
@@ -25,8 +24,7 @@ interface AudioLoungeProps {
 }
 
 export function AudioLounge({ contact, onLeave }: AudioLoungeProps) {
-  const { triggerHaptic } = useMusic();
-  const { currentUser } = usePosts();
+  const { currentUser, triggerHaptic } = usePosts();
   const myInitials = currentUser?.name
     ? currentUser.name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase()
     : 'ME';

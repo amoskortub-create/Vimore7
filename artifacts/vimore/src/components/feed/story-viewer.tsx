@@ -19,9 +19,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { DiagnosticErrorBoundary } from "../layout/diagnostic-error-boundary";
+import {
+  isCampaignActiveAndValid,
+  isCampaignVideo,
+  matchesAdPlacement,
+  pickRandomCampaign,
+} from "@/lib/ad-placement";
 
 const STORY_DURATION = 5000; // 5 seconds per segment
-const AD_DURATION = 30000; // 30 seconds for ads
+const AD_DURATION = 15000; // 15 seconds for ads between stories
 const QUICK_REACTIONS = ["❤️", "🔥", "😂", "😮", "😢", "👏"];
 
 interface FloatingReaction {
@@ -42,6 +48,7 @@ export function StoryViewer() {
   
   // AD Logic State
   const [isAdActive, setIsAdActive] = useState(false);
+  const [activeStoryAd, setActiveStoryAd] = useState<any | null>(null);
   const [storiesSeenInSession, setStoriesSeenInSession] = useState(0);
   const [isVideoMuted, setIsVideoMuted] = useState(false);
   const [isAdMuted, setIsAdMuted] = useState(false);
@@ -50,18 +57,16 @@ export function StoryViewer() {
   const requestRef = useRef<number | null>(null);
   const adRequestRef = useRef<number | null>(null);
   const hasRecordedCurrentSegment = useRef<string | null>(null);
-  const storyCampaignIndexRef = useRef(0);
+  const lastStoryAdIdRef = useRef<string | null>(null);
+  const nextAdThresholdRef = useRef<number>(1 + Math.floor(Math.random() * 2));
   const trackedAdImpressionRef = useRef<string | null>(null);
 
-  const activeStoryCampaigns = useMemo(() => 
-    campaigns.filter((c: any) => c.is_active && c.placement === 'story'),
+  const activeStoryCampaigns = useMemo(() =>
+    campaigns.filter((c: any) => isCampaignActiveAndValid(c) && matchesAdPlacement(c, 'story')),
     [campaigns]
   );
 
-  const currentStoryCampaign = useMemo(() => {
-    if (activeStoryCampaigns.length === 0) return null;
-    return activeStoryCampaigns[storyCampaignIndexRef.current % activeStoryCampaigns.length];
-  }, [activeStoryCampaigns, isAdActive]);
+  const currentStoryCampaign = activeStoryAd;
 
   const activeStory = activeStoryIndex !== null ? stories[activeStoryIndex] : null;
   const isOwner = activeStory?.user.username === currentUser?.username;
@@ -73,13 +78,15 @@ export function StoryViewer() {
     setReactions([]);
     setVotedSegmentId(null);
     setIsAdActive(false);
+    setActiveStoryAd(null);
     setStoriesSeenInSession(0);
+    nextAdThresholdRef.current = 1 + Math.floor(Math.random() * 2);
     hasRecordedCurrentSegment.current = null;
   }, [setActiveStoryIndex]);
 
   const closeAd = useCallback(() => {
-    storyCampaignIndexRef.current += 1;
     setIsAdActive(false);
+    setActiveStoryAd(null);
     setAdProgress(0);
     if (activeStoryIndex !== null && activeStoryIndex < stories.length - 1) {
       setActiveStoryIndex(activeStoryIndex + 1);
@@ -102,11 +109,19 @@ export function StoryViewer() {
       const nextSeenCount = storiesSeenInSession + 1;
       setStoriesSeenInSession(nextSeenCount);
 
-      const shouldShowStoryAd = nextSeenCount === 2 || (nextSeenCount > 2 && (nextSeenCount - 2) % 5 === 0);
+      const shouldShowStoryAd = nextSeenCount >= nextAdThresholdRef.current;
       if (shouldShowStoryAd && activeStoryIndex !== null && activeStoryIndex < stories.length - 1 && activeStoryCampaigns.length > 0) {
-        setIsAdActive(true);
-        setAdProgress(0);
-      } else if (activeStoryIndex !== null && activeStoryIndex < stories.length - 1) {
+        const picked = pickRandomCampaign(activeStoryCampaigns, lastStoryAdIdRef.current);
+        if (picked) {
+          lastStoryAdIdRef.current = picked.$id;
+          nextAdThresholdRef.current = nextSeenCount + 2 + Math.floor(Math.random() * 3);
+          setActiveStoryAd(picked);
+          setIsAdActive(true);
+          setAdProgress(0);
+          return;
+        }
+      }
+      if (activeStoryIndex !== null && activeStoryIndex < stories.length - 1) {
         setActiveStoryIndex(activeStoryIndex + 1);
         setSegmentIndex(0);
         setProgress(0);
@@ -115,7 +130,7 @@ export function StoryViewer() {
         handleClose();
       }
     }
-  }, [activeStory, segmentIndex, activeStoryIndex, stories.length, setActiveStoryIndex, handleClose, storiesSeenInSession]);
+  }, [activeStory, segmentIndex, activeStoryIndex, stories.length, setActiveStoryIndex, handleClose, storiesSeenInSession, activeStoryCampaigns]);
 
   const prevSegment = useCallback(() => {
     if (isAdActive) return;
@@ -314,7 +329,7 @@ export function StoryViewer() {
             <div className="flex-1 relative overflow-hidden">
               {currentStoryCampaign ? (
                 <>
-                  {currentStoryCampaign.type === 'video' && currentStoryCampaign.media_url ? (
+                  {isCampaignVideo(currentStoryCampaign) && currentStoryCampaign.media_url ? (
                     <>
                       <video
                         src={currentStoryCampaign.media_url}

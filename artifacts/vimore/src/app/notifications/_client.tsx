@@ -8,7 +8,6 @@ import { MainNav } from "@/components/layout/main-nav";
 import { RightSidebar } from "@/components/layout/right-sidebar";
 import { useNotifications, NotificationNode } from "@/context/NotificationContext";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -16,19 +15,14 @@ import { useRouter } from "next/navigation";
 import { NativeAdNode } from "@/components/ad/native-ad-node";
 import {
   Heart,
-  MessageCircle,
   UserPlus,
-  Music2,
   Zap,
   BellOff,
   ShieldCheck,
   Trash2,
-  Star,
   UserCheck,
   Bell,
   CheckCheck,
-  Gift,
-  TrendingUp,
 } from "lucide-react";
 import Image from "next/image";
 import { useToast } from "@/hooks/use-toast";
@@ -36,7 +30,6 @@ import { useToast } from "@/hooks/use-toast";
 const TYPE_CONFIG: Record<string, { color: string; bg: string; border: string; dot: string; Icon: any }> = {
   SOCIAL:  { color: "text-blue-500",   bg: "bg-blue-500/10",   border: "border-blue-500/15",   dot: "bg-blue-500",   Icon: UserPlus   },
   POST:    { color: "text-primary",    bg: "bg-primary/10",    border: "border-primary/15",    dot: "bg-primary",    Icon: Heart      },
-  SONIC:   { color: "text-purple-500", bg: "bg-purple-500/10", border: "border-purple-500/15", dot: "bg-purple-500", Icon: Music2     },
   SYSTEM:  { color: "text-emerald-500",bg: "bg-emerald-500/10",border: "border-emerald-500/15",dot: "bg-emerald-500",Icon: ShieldCheck },
   default: { color: "text-primary",    bg: "bg-primary/10",    border: "border-primary/15",    dot: "bg-primary",    Icon: Zap        },
 };
@@ -45,7 +38,6 @@ const FILTERS = [
   { id: "all",    label: "All",     Icon: Bell     },
   { id: "SOCIAL", label: "Social",  Icon: UserPlus },
   { id: "POST",   label: "Content", Icon: Heart    },
-  { id: "SONIC",  label: "Music",   Icon: Music2   },
   { id: "SYSTEM", label: "System",  Icon: ShieldCheck },
 ];
 
@@ -64,10 +56,8 @@ export default function NotificationsPage() {
   const { toast } = useToast();
   const { t } = useTranslation();
   const { notifications, markAsRead, markAllAsRead, purgeSignal, hasPushPermission, requestPushPermission } = useNotifications();
-  const { isFollowing, triggerHaptic, currentUser } = usePosts();
-  const { setTrack, currentTrack, isExpanded, globalSongs } = useMusic();
+  const { currentUser, isFollowing, triggerHaptic } = usePosts();
   const [activeFilter, setActiveFilter] = useState("all");
-  const isPlayerActive = currentTrack && !isExpanded;
 
   const filtered = useMemo(() => {
     if (activeFilter === "all") return notifications;
@@ -80,10 +70,7 @@ export default function NotificationsPage() {
     triggerHaptic(10);
     markAsRead(node.id);
     if (node.postId) { router.push(`/post/${node.postId}`); }
-    else if (node.trackId) {
-      const track = globalSongs.find((s) => String(s.id) === String(node.trackId));
-      if (track) { setTrack(track); router.push("/music"); }
-    } else if (node.targetUsername) { router.push(`/profile/${node.targetUsername}`); }
+    else if (node.targetUsername) { router.push(`/profile/${node.targetUsername}`); }
     else if (node.actionHref) { router.push(node.actionHref); }
   };
 
@@ -92,10 +79,7 @@ export default function NotificationsPage() {
     triggerHaptic(25);
     markAsRead(node.id);
     if (node.type === "SOCIAL" && node.targetUsername) { router.push(`/profile/${node.targetUsername}`); }
-    else if (node.trackId) {
-      const track = globalSongs.find((s) => String(s.id) === String(node.trackId));
-      if (track) { setTrack(track); router.push("/music"); }
-    } else if (node.postId) { router.push(`/post/${node.postId}`); }
+    else if (node.postId) { router.push(`/post/${node.postId}`); }
     else if (node.actionHref) { router.push(node.actionHref); }
   };
 
@@ -297,7 +281,7 @@ export default function NotificationsPage() {
                           </div>
 
                           {/* Action button */}
-                          {(node.actionLabel || node.postId || node.trackId || node.targetUsername) && (
+                          {(node.actionLabel || node.postId || node.targetUsername) && (
                             <button
                               onClick={(e) => handleAction(e, node)}
                               className={cn(

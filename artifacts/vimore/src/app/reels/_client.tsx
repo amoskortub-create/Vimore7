@@ -37,7 +37,14 @@ import { cn, saveFileToDevice } from "@/lib/utils";
 import { usePosts } from "@/context/PostContext";
 import { useLive, type LiveStreamDoc } from "@/context/LiveContext";
 import { LiveReelsCard } from "@/components/live/LivePreviewWidgets";
-import { useMusic } from "@/context/MusicContext";
+import { useAdPortal } from "@/context/AdPortalContext";
+import {
+  buildRandomAdSlots,
+  isCampaignActiveAndValid,
+  isCampaignVideo,
+  matchesAdPlacement,
+  pickCampaignForSlot,
+} from "@/lib/ad-placement";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/context/LanguageContext";
 import type { Post } from "@/context/PostContext";
@@ -115,8 +122,7 @@ function MessagePickerSheet({
   onClose: () => void;
   onBack: () => void;
 }) {
-  const { connections, sendChatMessage, incrementShareCount, friendUsernames } = usePosts();
-  const { triggerHaptic } = useMusic();
+  const { connections, sendChatMessage, incrementShareCount, friendUsernames, triggerHaptic } = usePosts();
   const { toast } = useToast();
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
@@ -235,8 +241,8 @@ function MessagePickerSheet({
 }
 
 function ReelShareSheet({ reel, onClose }: { reel: Post; onClose: () => void }) {
-  const { addStory, incrementShareCount } = usePosts();
-  const { triggerHaptic, triggerDownloadWithAd } = useMusic();
+  const { addStory, incrementShareCount, triggerHaptic } = usePosts();
+  const { triggerDownloadWithAd } = useAdPortal();
   const { tier: netTier } = useNetwork();
   const { toast } = useToast();
   const { t } = useTranslation();
@@ -258,19 +264,21 @@ function ReelShareSheet({ reel, onClose }: { reel: Post; onClose: () => void }) 
     onClose();
   };
 
-  const handleDownload = async () => {
+  const handleDownload = () => {
     if (isDownloading || !reel.videoUrl) return;
     triggerHaptic(20);
-    setIsDownloading(true);
-    try {
-      await saveFileToDevice(reel.videoUrl, `vimore_reel_${reel.$id}.mp4`);
-      toast({ title: "Reel downloaded" });
-    } catch {
-      toast({ title: "Download failed", variant: "destructive" });
-    } finally {
-      setIsDownloading(false);
-      onClose();
-    }
+    onClose();
+    triggerDownloadWithAd('reel', async () => {
+      setIsDownloading(true);
+      try {
+        await saveFileToDevice(reel.videoUrl!, `vimore_reel_${reel.$id}.mp4`);
+        toast({ title: "Reel downloaded" });
+      } catch {
+        toast({ title: "Download failed", variant: "destructive" });
+      } finally {
+        setIsDownloading(false);
+      }
+    });
   };
 
   const handleCopyLink = async () => {
@@ -485,9 +493,12 @@ const ReelItem = memo(function ReelItem({
     followingUsernames,
     openGiftHub,
     settings,
+    triggerHaptic,
+    recordCampaignImpression,
+    recordCampaignClick,
   } = usePosts();
   const { tier: netTier } = useNetwork();
-  const { triggerHaptic } = useMusic();
+  const { triggerDownloadWithAd } = useAdPortal();
   const { toast } = useToast();
   const [showHeart, setShowHeart] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -498,6 +509,7 @@ const ReelItem = memo(function ReelItem({
   const [seekFlash, setSeekFlash] = useState<'left' | 'right' | null>(null);
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
   const [localLikes, setLocalLikes] = useState(reel.likes || 0);
+  const [isCaptionExpanded, setIsCaptionExpanded] = useState(false);
   const lastTapRef = useRef(0);
   const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -570,15 +582,20 @@ const ReelItem = memo(function ReelItem({
     };
   }, [videoElement, shouldMountVideo]);
 
-  // Mark reel as seen after 2s of active play
+  // Mark reel as seen after 2s of active play or track campaign impression
   useEffect(() => {
-    if (!isActive || seenMarkedRef.current || reel.isCampaignReel) return;
+    if (!isActive || seenMarkedRef.current) return;
+    if (reel.isCampaignReel) {
+      seenMarkedRef.current = true;
+      recordCampaignImpression?.(reel.$id);
+      return;
+    }
     const timer = setTimeout(() => {
       onMarkSeen(reel.$id);
       seenMarkedRef.current = true;
     }, 2000);
     return () => clearTimeout(timer);
-  }, [isActive, reel.$id, reel.isCampaignReel, onMarkSeen]);
+  }, [isActive, reel.$id, reel.isCampaignReel, onMarkSeen, recordCampaignImpression]);
 
   const username = reel.user?.username || 'vimore';
   const displayName = reel.user?.name || 'ViMore Creator';
@@ -655,18 +672,20 @@ const ReelItem = memo(function ReelItem({
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [videoElement]);
 
-  const handleDownload = async () => {
+  const handleDownload = () => {
     if (isDownloading || !reel.videoUrl) return;
     triggerHaptic(20);
-    setIsDownloading(true);
-    try {
-      await saveFileToDevice(reel.videoUrl, `vimore_reel_${reel.$id}.mp4`);
-      toast({ title: 'Reel saved to device' });
-    } catch {
-      toast({ title: 'Download failed', variant: 'destructive' });
-    } finally {
-      setIsDownloading(false);
-    }
+    triggerDownloadWithAd('reel', async () => {
+      setIsDownloading(true);
+      try {
+        await saveFileToDevice(reel.videoUrl!, `vimore_reel_${reel.$id}.mp4`);
+        toast({ title: 'Reel saved to device' });
+      } catch {
+        toast({ title: 'Download failed', variant: 'destructive' });
+      } finally {
+        setIsDownloading(false);
+      }
+    });
   };
 
   const isFriendWith = isFriend(username);
@@ -951,6 +970,10 @@ const ReelItem = memo(function ReelItem({
                 href={reel.actionUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  recordCampaignClick?.(reel.$id);
+                }}
                 className="pointer-events-auto inline-flex items-center gap-2 bg-primary text-white text-sm font-black px-4 py-2 rounded-full shadow-lg active:scale-95 transition-transform"
               >
                 {reel.actionLabel}
@@ -971,9 +994,25 @@ const ReelItem = memo(function ReelItem({
                 </div>
               )}
             </Link>
-            <p className="text-white/90 text-sm leading-snug line-clamp-2 drop-shadow-sm font-medium">
-              {reel.content || ''}
-            </p>
+            <div className="pointer-events-auto">
+              <div className={cn(isCaptionExpanded && "max-h-44 overflow-y-auto pr-1 rounded-xl bg-black/55 backdrop-blur-sm p-2.5")}>
+                <p className={cn(
+                  "text-white/90 text-sm leading-snug drop-shadow-sm font-medium whitespace-pre-wrap break-words",
+                  !isCaptionExpanded && "line-clamp-2"
+                )}>
+                  {reel.content || ''}
+                </p>
+              </div>
+              {((reel.content || '').length > 90 || (reel.content || '').includes('\n')) && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); setIsCaptionExpanded(prev => !prev); }}
+                  className="mt-1 text-xs font-bold text-white/80 hover:text-white underline-offset-2 hover:underline"
+                >
+                  {isCaptionExpanded ? 'Show less' : 'See more'}
+                </button>
+              )}
+            </div>
             {/* Views pill */}
             {(reel.views || 0) > 0 && (
               <div className="flex items-center gap-1 mt-2">
@@ -1200,17 +1239,17 @@ export default function ReelsPage() {
       .sort((a, b) => getCreatedTime(b) - getCreatedTime(a));
   }, [reels, isFollowingAuthor]);
 
-  /* ── Campaign injection into forYou feed (deterministic per session so live post updates never reshuffle) ── */
+  /* ── Synchronized random campaign injection into forYou reel feed ── */
   const reelFeed = useMemo<ReelFeedItem[]>(() => {
     const seed = sessionSeed.current;
     const videoCampaignsRaw = seededShuffle(
-      campaigns.filter((c: any) => c.is_active && c.placement === 'reel' && c.type === "video" && c.media_url),
+      campaigns.filter((c: any) => isCampaignActiveAndValid(c) && matchesAdPlacement(c, 'reel') && isCampaignVideo(c) && c.media_url),
       seed + 10
     );
     const videoCampaigns = videoCampaignsRaw.map((c) => ({
       $id: c.$id,
       user: { name: "ViMore Official", username: "vimore", avatar: "/icon.svg", isVerified: true, role: "Global Node" },
-      content: c.content || c.title || "",
+      content: c.content || c.details || c.title || "",
       time: c.timestamp || "Now",
       likes: c.impressions || 0,
       unlikes: 0,
@@ -1219,7 +1258,7 @@ export default function ReelsPage() {
       views: c.impressions || 0,
       videoUrl: c.media_url,
       isCampaignReel: true,
-      campaignTitle: c.title,
+      campaignTitle: c.title || c.business_name,
       actionUrl: c.action_url,
       actionLabel: c.action_label,
     } as unknown as ReelFeedItem));
@@ -1253,6 +1292,7 @@ export default function ReelsPage() {
       return forYouSorted as ReelFeedItem[];
     }
 
+    const adSlots = buildRandomAdSlots(forYouSorted.length, seed, 2, 5);
     const result: ReelFeedItem[] = [];
     let reelIdx = 0, campIdx = 0, boostedIdx = 0, liveIdx = 0, countSinceLast = 0;
 
@@ -1262,11 +1302,9 @@ export default function ReelsPage() {
     if (liveCards.length > 0) {
       result.push(liveCards[liveIdx++ % liveCards.length]);
     }
-    if (reelIdx < forYouSorted.length) {
-      result.push(forYouSorted[reelIdx++] as ReelFeedItem);
-    }
-    if (reelIdx > 0 && videoCampaigns.length > 0) {
-      result.push(videoCampaigns[campIdx++ % videoCampaigns.length]);
+    if (adSlots.has(1) && videoCampaigns.length > 0) {
+      const ad = pickCampaignForSlot(videoCampaigns, campIdx++, seed);
+      if (ad) result.push(ad);
     }
 
     let step = 0;
@@ -1277,10 +1315,16 @@ export default function ReelsPage() {
       if (liveCards.length > 1 && countSinceLast >= 3) {
         result.push(liveCards[liveIdx++ % liveCards.length]);
       }
+      if (adSlots.has(reelIdx) && videoCampaigns.length > 0) {
+        const ad = pickCampaignForSlot(videoCampaigns, campIdx++, seed);
+        if (ad) result.push(ad);
+      }
       if (countSinceLast >= 2 && ((seed + step) % 5 === 0)) {
         countSinceLast = 0;
-        if (videoCampaigns.length > 0) result.push(videoCampaigns[campIdx++ % videoCampaigns.length]);
-        if (boostedReels.length > 0) { result.push(boostedReels[boostedIdx % boostedReels.length]); boostedIdx++; }
+        if (boostedReels.length > 0) {
+          result.push(boostedReels[boostedIdx % boostedReels.length]);
+          boostedIdx++;
+        }
       }
     }
     if (forYouSorted.length === 0 && liveCards.length > 0) {

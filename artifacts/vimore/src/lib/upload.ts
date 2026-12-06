@@ -75,9 +75,11 @@ export async function uploadViaClient(
   bucketId: string,
   customFileId?: string
 ): Promise<string> {
+  // Large 2-hour videos up to 500 MB rely on per-chunk stall timeouts instead of a short 4-minute cutoff
+  const adaptiveTimeoutMs = Math.max(600_000, Math.ceil(file.size / (20 * 1024)) * 1000);
   return uploadLargeViaClient(file, bucketId, customFileId, {
     chunkSize: UPLOAD_CHUNK_SIZE,
-    timeoutMs: 240_000,
+    timeoutMs: adaptiveTimeoutMs,
   });
 }
 

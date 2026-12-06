@@ -20,7 +20,6 @@ import * as SuperOversight from '@/server/api-impl/admin/super-oversight';
 import * as Support from '@/server/api-impl/admin/support';
 import * as Suspend from '@/server/api-impl/admin/suspend';
 import * as SyncCounts from '@/server/api-impl/admin/sync-counts';
-import * as TicketsCheck from '@/server/api-impl/admin/tickets-check';
 import * as Treasury from '@/server/api-impl/admin/treasury';
 import * as UsersWarn from '@/server/api-impl/admin/users/warn';
 import * as Verifications from '@/server/api-impl/admin/verifications';
@@ -53,7 +52,6 @@ const ROUTES: Record<string, Handler> = {
   'support': Support,
   'suspend': Suspend,
   'sync-counts': SyncCounts,
-  'tickets-check': TicketsCheck,
   'treasury': Treasury,
   'users/warn': UsersWarn,
   'verifications': Verifications,

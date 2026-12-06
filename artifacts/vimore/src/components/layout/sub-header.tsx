@@ -7,7 +7,6 @@ import {
   Home, 
   Users, 
   Search, 
-  Music2,
   Film,
   Coins,
   Gem, 
@@ -28,7 +27,6 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { usePathname, useRouter } from "next/navigation";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useNotifications, PulseCategory } from "@/context/NotificationContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { useNetwork } from "@/context/NetworkContext";
@@ -54,8 +52,7 @@ const PulseBadge = ({ count }: { count: number }) => {
 export function SubHeader() {
   const pathname = usePathname();
   const router = useRouter();
-  const { setSearchOpen, currentUser = { name: "Guest", avatar: "", goldBalance: 0, diamondBalance: 0, starBalance: 0, isVerified: false }, settings, receivedRequestUsernames, withdrawalHistory, paymentRequests, reports, tickets } = usePosts();
-  const { triggerHaptic } = useMusic();
+  const { setSearchOpen, currentUser = { name: "Guest", avatar: "", goldBalance: 0, diamondBalance: 0, starBalance: 0, isVerified: false }, settings, receivedRequestUsernames, withdrawalHistory, paymentRequests, reports, tickets, triggerHaptic } = usePosts();
   const { categoryPulses = { HOME: 0, FRIENDS: 0, MUSIC: 0, MESSAGES: 0, ADMIN: 0 }, clearPulse } = useNotifications();
   const pendingRequests = receivedRequestUsernames?.size || 0;
   const { t } = useTranslation();
@@ -63,7 +60,7 @@ export function SubHeader() {
 
   useEffect(() => {
     if (tier !== 'rich' || typeof window === 'undefined') return;
-    const routes = ['/friends', '/reels', '/music', '/messages', '/notifications', '/marketplace', '/profile'];
+    const routes = ['/friends', '/reels', '/messages', '/notifications', '/marketplace', '/profile'];
     const timer = window.setTimeout(() => {
       routes.forEach((r) => {
         if (r !== pathname) router.prefetch(r);
@@ -94,7 +91,6 @@ export function SubHeader() {
     { icon: Home, label: t('sub_home'), id: "home", href: "/", category: "HOME" },
     { icon: Users, label: t('sub_friends'), id: "friends", href: "/friends", category: "FRIENDS" },
     { icon: Film, label: t('nav_reels'), id: "reels", href: "/reels", category: "HOME" },
-    { icon: Music2, label: t('sub_music'), id: "music", href: "/music", category: "MUSIC" },
   ];
 
   const handleNav = (href: string) => {
@@ -113,7 +109,7 @@ export function SubHeader() {
             const isActive = isLinkActive || isHomeActive;
             const pulseCount = categoryPulses?.[item.category] || 0;
 
-            const showDot = (item.id === "reels" || item.id === "music");
+            const showDot = item.id === "reels";
             const realtimeFriendPulse = categoryPulses?.FRIENDS || 0;
             const friendBadge = item.id === "friends"
               ? Math.max(pendingRequests, realtimeFriendPulse)

@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { OnlineIndicator } from "@/components/ui/online-indicator";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { useTranslation } from "@/context/LanguageContext";
@@ -16,8 +15,7 @@ import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { databases, Query, COL, DATABASE_ID, BUCKET, getFileUrl, avatarFallback } from "@/lib/appwrite";
 
 export function SuggestedFollows() {
-  const { connections, posts, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, cancelFriendRequest, currentUser, settings, blockedUsernames, mutedUserNames } = usePosts();
-  const { triggerHaptic } = useMusic();
+  const { connections, posts, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, cancelFriendRequest, currentUser, settings, blockedUsernames, mutedUserNames, triggerHaptic } = usePosts();
   const { t } = useTranslation();
   const { tier } = useNetwork();
 

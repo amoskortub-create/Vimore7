@@ -20,6 +20,7 @@ import {
   useTracks,
 } from '@livekit/components-react';
 import {
+  AudioPresets,
   ConnectionState,
   RemoteTrackPublication,
   RoomEvent,
@@ -53,6 +54,7 @@ import { useLive, type LiveStreamDoc } from '@/context/LiveContext';
 import { useToast } from '@/hooks/use-toast';
 import { authFetch } from '@/lib/auth-fetch';
 import { isMediaUrl } from '@/lib/appwrite';
+import { VOICE_AUDIO_CONSTRAINTS, setNativeVoiceCaptureMode } from '@/lib/voice-audio';
 import {
   LIVE_BEAUTY_FILTERS,
   getLiveShareUrl,
@@ -208,6 +210,7 @@ function ViewerRoomInner({
     if (canPublishVideo && isActiveGuest && !isCameraEnabled) {
       void localParticipant.setCameraEnabled(true).catch(() => {});
     }
+    setNativeVoiceCaptureMode(Boolean(canPublishAudio && isActiveGuest), true);
   }, [
     connectionState,
     canPublishVideo,
@@ -218,6 +221,12 @@ function ViewerRoomInner({
     isMicrophoneEnabled,
     localParticipant,
   ]);
+
+  useEffect(() => {
+    return () => {
+      setNativeVoiceCaptureMode(false, false);
+    };
+  }, []);
 
   useEffect(() => {
     commentsEndRef.current?.scrollIntoView({ behavior: 'auto' });
@@ -803,11 +812,15 @@ export function LiveViewerScreen({
     () => ({
       adaptiveStream: true,
       dynacast: true,
+      audioCaptureDefaults: VOICE_AUDIO_CONSTRAINTS,
       videoCaptureDefaults: {
         resolution: VideoPresets.h360.resolution,
       },
       publishDefaults: {
         simulcast: false,
+        audioPreset: AudioPresets.speech,
+        dtx: true,
+        red: true,
         videoEncoding: {
           maxBitrate: initialLowBwRef.current ? 200_000 : 380_000,
           maxFramerate: 15,

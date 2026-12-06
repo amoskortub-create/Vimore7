@@ -14,6 +14,14 @@ import { BUCKET, getFileUrl, formatTimeAgo } from "@/lib/appwrite";
 import { authFetch } from "@/lib/auth-fetch";
 import { uploadViaClient, optimizeAndBufferImage } from "@/lib/upload";
 import {
+  VOICE_AUDIO_BITRATE,
+  createCleanVoiceStream,
+  getCleanVoiceStream,
+  getVoiceFileExtension,
+  pickVoiceRecorderMimeType,
+  setNativeVoiceCaptureMode,
+} from "@/lib/voice-audio";
+import {
   ArrowLeft, Send, Paperclip, Mic, StopCircle,
   ShoppingBag, Store, Loader2, X, Play, Pause, User,
 } from "lucide-react";
@@ -263,20 +271,45 @@ export default function MarketplaceChatPage() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const rawStreamRef = useRef<MediaStream | null>(null);
+  const voiceCleanupRef = useRef<(() => void) | null>(null);
+
+  const releaseVoiceResources = useCallback(() => {
+    voiceCleanupRef.current?.();
+    voiceCleanupRef.current = null;
+    rawStreamRef.current?.getTracks().forEach(t => {
+      try { t.stop(); } catch {}
+    });
+    rawStreamRef.current = null;
+    setNativeVoiceCaptureMode(false, false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      releaseVoiceResources();
+    };
+  }, [releaseVoiceResources]);
 
   const startRecording = async () => {
     try {
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      if (typeof MediaRecorder === "undefined") {
         throw new Error("Voice recording is not supported on this device.");
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"]
-        .find(type => MediaRecorder.isTypeSupported(type));
-      const mr = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      setNativeVoiceCaptureMode(true, false);
+      const rawStream = await getCleanVoiceStream();
+      rawStreamRef.current = rawStream;
+      const { stream: cleanStream, cleanup } = createCleanVoiceStream(rawStream);
+      voiceCleanupRef.current = cleanup;
+      const mimeType = pickVoiceRecorderMimeType();
+      const mr = new MediaRecorder(cleanStream, {
+        ...(mimeType ? { mimeType } : {}),
+        audioBitsPerSecond: VOICE_AUDIO_BITRATE,
+      });
       chunksRef.current = [];
       mr.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data); };
       mr.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop());
+        releaseVoiceResources();
         const duration = recordingTimeRef.current;
         setRecordingTime(0);
         recordingTimeRef.current = 0;
@@ -285,7 +318,7 @@ export default function MarketplaceChatPage() {
         if (blob.size < 100) return;
         setSending(true);
         try {
-          const extension = actualMimeType.includes("mp4") ? "mp4" : "webm";
+          const extension = getVoiceFileExtension(actualMimeType);
           const voiceFile = new File([blob], `voice-${Date.now()}.${extension}`, { type: actualMimeType });
           const bucketId = BUCKET.VOICE_MESSAGES;
           const fileId = await uploadViaClient(voiceFile, bucketId);
@@ -302,7 +335,7 @@ export default function MarketplaceChatPage() {
         }
       };
       mediaRecorderRef.current = mr;
-      mr.start(100);
+      mr.start(150);
       setRecording(true);
       recordingTimeRef.current = 0;
       setRecordingTime(0);
@@ -311,12 +344,14 @@ export default function MarketplaceChatPage() {
         setRecordingTime(recordingTimeRef.current);
       }, 1000);
     } catch (error) {
+      releaseVoiceResources();
       alert(error instanceof Error ? error.message : "Microphone access denied. Please allow microphone access to send voice messages.");
     }
   };
 
   const stopRecording = () => {
     if (timerRef.current) clearInterval(timerRef.current);
+    try { mediaRecorderRef.current?.requestData(); } catch {}
     if (mediaRecorderRef.current?.state === "recording") mediaRecorderRef.current.stop();
     setRecording(false);
   };

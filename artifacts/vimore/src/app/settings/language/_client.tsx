@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { LanguageCode } from "@/lib/dictionary";
 import { cn } from "@/lib/utils";
@@ -25,11 +24,8 @@ const LANGUAGES = [
 
 export default function LanguageHub() {
   const { triggerHaptic, updateCurrentUser, currentUser, isLoading, settings, updateSettings } = usePosts();
-  const { currentTrack, isExpanded } = useMusic();
   const { language, setLanguage, t } = useTranslation();
   const { toast } = useToast();
-
-  const isPlayerActive = currentTrack && !isExpanded;
 
   if (isLoading || !currentUser) {
     return <ProfileLoading />;

@@ -6,7 +6,6 @@ import { useSearchParams } from "next/navigation";
 import { MainNav } from "@/components/layout/main-nav";
 import { ChatList } from "@/components/chat/chat-list";
 import { ChatWindow } from "@/components/chat/chat-window";
-import { useMusic } from "@/context/MusicContext";
 import { usePosts, Connection, Cluster } from "@/context/PostContext";
 import { cn } from "@/lib/utils";
 import { MessageSquare, Sparkles, WifiOff } from "lucide-react";
@@ -15,13 +14,10 @@ import { DiagnosticErrorBoundary } from "@/components/layout/diagnostic-error-bo
 import MessagesLoading from "./loading";
 
 function MessagesInner() {
-  const { currentTrack, isExpanded } = useMusic();
   const { connections, clusters, currentUser, isLoading, isOffline, allUsers, setSelectedChatId: setContextChatId } = usePosts();
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showMobileChat, setShowMobileChat] = useState(false);
   const searchParams = useSearchParams();
-
-  const isPlayerActive = currentTrack && !isExpanded;
 
   useEffect(() => {
     const open = searchParams?.get('open');

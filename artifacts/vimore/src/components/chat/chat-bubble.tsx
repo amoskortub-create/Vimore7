@@ -31,7 +31,6 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { useMusic } from "@/context/MusicContext";
 import { usePosts } from "@/context/PostContext";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
@@ -119,8 +118,7 @@ interface ChatBubbleProps {
 export function ChatBubble({ 
   id, isMe, text, time, status, type = "text", isGroupCall = false, mediaUrl, voiceDuration, linkData, reactions = [], taggedUser, isViewOnce, isViewed, isDownloaded, workspaceData, postId, sharedPostData, onReact, onViewOnceOpen, onMediaOpen, onDownload, onExternalLink, onDelete, onEdit, seenByAvatars = [], replyToId, replyToText, replyToSenderName, replyToType, onReply, onScrollToReply
 }: ChatBubbleProps) {
-  const { triggerHaptic } = useMusic();
-  const { setSelectedImageUrl, setSelectedVideoUrl, settings } = usePosts();
+  const { setSelectedImageUrl, setSelectedVideoUrl, settings, triggerHaptic } = usePosts();
   const { tier } = useNetwork();
   const [isPlayingVideo, setIsPlayingVideo] = useState(false);
   const [isPlayingVoice, setIsPlayingVoice] = useState(false);

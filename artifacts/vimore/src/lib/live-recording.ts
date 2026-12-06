@@ -82,7 +82,7 @@ export async function uploadBufferToAppwriteBucket(params: {
   const safeName = (params.filename || 'replay.mp4').replace(/[^\w.\-]/g, '_');
   const safeMime = (params.mimeType || 'video/mp4').replace(/[\r\n]/g, '');
   const totalBytes = params.buffer.byteLength;
-  const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MB chunks (< Appwrite 5 MB threshold)
+  const CHUNK_SIZE = 7 * 1024 * 1024; // 7 MB chunks supported by Appwrite storage
 
   let offset = 0;
   let appwriteFileId = '';
@@ -127,7 +127,7 @@ export async function uploadBufferToAppwriteBucket(params: {
         headers,
         body: multipartBody,
         cache: 'no-store',
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(60_000),
       }
     );
 

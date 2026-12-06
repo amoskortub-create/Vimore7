@@ -8,7 +8,7 @@
  * - Push notifications and badge control unchanged
  */
 
-const SW_VERSION = 'v1795946698084';
+const SW_VERSION = 'v1796576947785';
 const APP_SHELL_CACHE = `vimore-shell-${SW_VERSION}`;
 const PAGE_CACHE      = `vimore-pages-${SW_VERSION}`;
 const MEDIA_CACHE     = `vimore-media-${SW_VERSION}`;
@@ -225,22 +225,33 @@ self.addEventListener('fetch', event => {
   } catch {}
   if (isPrivateFileUrl(request.url)) return;
 
-  // ── 1. Static assets: cache-first for immutable hashed bundles, network-first for manifest
+  // ── 1. Static assets: cache-first only for hashed production bundles; network-first for dev/unhashed assets
   if (isStaticAsset(request.url)) {
     const isManifest = (() => {
       try { return new URL(request.url).pathname === '/manifest.json'; } catch { return false; }
+    })();
+    const isHashedProdAsset = (() => {
+      try {
+        const u = new URL(request.url);
+        if (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname.endsWith('.run.app')) {
+          return false;
+        }
+        return /-[a-f0-9]{8,}\./i.test(u.pathname) || u.pathname.startsWith('/icons/');
+      } catch {
+        return false;
+      }
     })();
 
     event.respondWith(
       (async () => {
         const shellCache = await caches.open(APP_SHELL_CACHE);
-        if (!isManifest) {
+        if (!isManifest && isHashedProdAsset) {
           const cached = await shellCache.match(request);
           if (cached) return cached;
         }
         try {
           const response = await fetch(request);
-          if (response.ok) {
+          if (response.ok && isHashedProdAsset) {
             await shellCache.put(request, response.clone());
           }
           return response;

@@ -11,14 +11,11 @@ import { databases, Query, COL, DATABASE_ID, BUCKET, getFileUrl } from "@/lib/ap
 import { cn } from "@/lib/utils";
 import { Hash, TrendingUp, Loader2, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useMusic } from "@/context/MusicContext";
 
 export default function HashtagPage() {
   const params = useParams();
   const tag = decodeURIComponent((params?.tag as string) || '').replace('#', '');
   const { posts: contextPosts, settings } = usePosts();
-  const { currentTrack, isExpanded } = useMusic();
-  const isPlayerActive = currentTrack && !isExpanded;
 
   const [remotePosts, setRemotePosts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);

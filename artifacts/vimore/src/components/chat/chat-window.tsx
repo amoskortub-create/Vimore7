@@ -53,7 +53,6 @@ import { saveChatMessages, loadChatMessages } from "@/lib/offline-cache";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { ChatBubble } from "./chat-bubble";
 import { ChatInput } from "./chat-input";
-import { useMusic } from "@/context/MusicContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { useToast } from "@/hooks/use-toast";
 import Image from "next/image";

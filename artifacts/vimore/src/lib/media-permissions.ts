@@ -1,5 +1,7 @@
 'use client';
 
+import { BASIC_VOICE_AUDIO_CONSTRAINTS, VOICE_AUDIO_CONSTRAINTS } from '@/lib/voice-audio';
+
 export type MediaPermissionFailureReason =
   | 'denied'
   | 'iframe-blocked'
@@ -87,9 +89,7 @@ export async function requestMediaPermissionsAndStream(options: {
             frameRate: { ideal: 15, max: 18 },
           }
       : false,
-    audio: audio
-      ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-      : false,
+    audio: audio ? VOICE_AUDIO_CONSTRAINTS : false,
   };
 
   const tryGetStream = async (constraints: MediaStreamConstraints): Promise<MediaStream> => {
@@ -106,14 +106,24 @@ export async function requestMediaPermissionsAndStream(options: {
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
         // On Android APK Capacitor WebView, ensure native camera permission wasn't withheld before giving up
         await requestNativeCameraIfApplicable(video);
-        stream = await tryGetStream({ video: video ? { facingMode } : false, audio });
+        stream = await tryGetStream({
+          video: video ? { facingMode } : false,
+          audio: audio ? BASIC_VOICE_AUDIO_CONSTRAINTS : false,
+        });
       } else if (
         name === 'OverconstrainedError' ||
         name === 'ConstraintNotSatisfiedError' ||
         name === 'AbortError' ||
         name === 'NotFoundError'
       ) {
-        stream = await tryGetStream({ video: video ? { facingMode } : false, audio });
+        try {
+          stream = await tryGetStream({
+            video: video ? { facingMode } : false,
+            audio: audio ? BASIC_VOICE_AUDIO_CONSTRAINTS : false,
+          });
+        } catch {
+          stream = await tryGetStream({ video: video ? { facingMode } : false, audio });
+        }
       } else {
         throw firstErr;
       }

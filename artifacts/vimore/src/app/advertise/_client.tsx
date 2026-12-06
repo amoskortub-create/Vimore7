@@ -5,7 +5,7 @@ import {
   Upload, CheckCircle2, AlertTriangle, Gem, Shield, Video,
   Phone, Link as LinkIcon, MessageCircle, X, Play, Pause,
   Calendar, Zap, Loader2, Film, LayoutList, Trash2, ArrowLeft,
-  BarChart2, TrendingUp, MousePointerClick, Eye,
+  BarChart2, TrendingUp, MousePointerClick, Eye, Clapperboard, Download, Check,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -13,7 +13,6 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn, safeJson } from "@/lib/utils";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useToast } from "@/hooks/use-toast";
 import { databases, storage, Query, DATABASE_ID, COL, BUCKET, getFileUrl } from "@/lib/appwrite";
 import Link from "next/link";
@@ -21,18 +20,23 @@ import { useRouter } from "next/navigation";
 import { format, addDays } from "date-fns";
 import { authFetch } from "@/lib/auth-fetch";
 import { CREDIT_PRICES } from "@/lib/credit-pricing";
+import {
+  AD_PLACEMENTS,
+  AD_PLACEMENT_META,
+  type AdPlacement,
+  formatPlacementLabels,
+  serializePlacements,
+} from "@/lib/ad-placement";
 
 const CREDITS_PER_DAY = CREDIT_PRICES.adPerDay;
 const MIN_DAYS = 5;
 const MAX_VIDEO_SECONDS = 45;
 
 type ContactType = "url" | "whatsapp" | "call";
-type Placement = "feed" | "reel";
 type Tab = "create" | "campaigns" | "analytics";
 
 export default function AdvertisePage() {
-  const { currentUser } = usePosts();
-  const { triggerHaptic } = useMusic();
+  const { currentUser, triggerHaptic } = usePosts();
   const { toast } = useToast();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -45,8 +49,25 @@ export default function AdvertisePage() {
   const [contactType, setContactType] = useState<ContactType>("url");
   const [contactValue, setContactValue] = useState("");
   const [actionLabel, setActionLabel] = useState("");
-  const [placement, setPlacement] = useState<Placement>("feed");
+  const [placements, setPlacements] = useState<AdPlacement[]>(["feed"]);
   const [days, setDays] = useState(MIN_DAYS);
+
+  const togglePlacement = (id: AdPlacement) => {
+    triggerHaptic(10);
+    setPlacements((prev) => {
+      if (prev.includes(id)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((p) => p !== id);
+      }
+      return [...prev, id];
+    });
+  };
+
+  const allPlacementsSelected = placements.length === AD_PLACEMENTS.length;
+  const toggleAllPlacements = () => {
+    triggerHaptic(12);
+    setPlacements((prev) => (prev.length === AD_PLACEMENTS.length ? ["feed"] : [...AD_PLACEMENTS]));
+  };
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
   const [videoDuration, setVideoDuration] = useState(0);
@@ -188,7 +209,8 @@ export default function AdvertisePage() {
           details: details.trim(),
           actionUrl: buildActionUrl(),
           actionLabel: actionLabel.trim(),
-          placement,
+          placements,
+          placement: serializePlacements(placements),
           days,
           mediaUrl,
           mediaId: fileId,
@@ -221,7 +243,7 @@ export default function AdvertisePage() {
       }
 
       const savedName = businessName.trim();
-      const savedPlacement = placement;
+      const savedPlacements = [...placements];
       const savedDays = days;
 
       setBusinessName("");
@@ -229,12 +251,12 @@ export default function AdvertisePage() {
       setContactValue("");
       setActionLabel("");
       setDays(MIN_DAYS);
-      setPlacement("feed");
+      setPlacements(["feed"]);
       setContactType("url");
       removeVideo();
 
       setSuccessMsg(
-        `"${savedName}" is now live in the ${savedPlacement === "feed" ? "Home Feed" : "Reels"} for ${savedDays} days and will auto-delete when the campaign ends.`
+        `"${savedName}" is now live across ${formatPlacementLabels(savedPlacements)} for ${savedDays} days and will auto-delete when the campaign ends.`
       );
 
       await loadMyAds();
@@ -461,31 +483,55 @@ export default function AdvertisePage() {
                   </p>
                 </div>
 
-                {/* Placement */}
-                <div className="space-y-1.5">
-                  <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">Ad Placement</label>
-                  <div className="grid grid-cols-2 gap-3">
+                {/* Placements (multi-select) */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                      Where Should Your Ad Appear?
+                    </label>
+                    <button
+                      type="button"
+                      onClick={toggleAllPlacements}
+                      className="text-[9px] font-black uppercase tracking-widest text-primary hover:underline"
+                    >
+                      {allPlacementsSelected ? "Reset to Feed" : "Select All"}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {(
                       [
-                        { id: "feed" as Placement, label: "Home Feed", sub: "Appears every 3 posts", icon: LayoutList },
-                        { id: "reel" as Placement, label: "Reels", sub: "Full-screen between reels", icon: Film },
+                        { id: "feed" as AdPlacement, icon: LayoutList },
+                        { id: "reel" as AdPlacement, icon: Film },
+                        { id: "story" as AdPlacement, icon: Clapperboard },
+                        { id: "download" as AdPlacement, icon: Download },
                       ] as const
-                    ).map(({ id, label, sub, icon: Icon }) => (
-                      <button
-                        key={id}
-                        onClick={() => setPlacement(id)}
-                        className={cn(
-                          "flex items-start gap-3 p-4 rounded-2xl border-2 transition-all text-left active:scale-95",
-                          placement === id ? "border-primary bg-primary/5" : "border-border bg-secondary/10 hover:border-primary/30"
-                        )}
-                      >
-                        <Icon className={cn("h-5 w-5 mt-0.5 shrink-0", placement === id ? "text-primary" : "text-muted-foreground")} />
-                        <div>
-                          <p className={cn("text-xs font-black uppercase tracking-tight", placement === id ? "text-primary" : "text-foreground")}>{label}</p>
-                          <p className="text-[9px] text-muted-foreground font-bold mt-0.5">{sub}</p>
-                        </div>
-                      </button>
-                    ))}
+                    ).map(({ id, icon: Icon }) => {
+                      const meta = AD_PLACEMENT_META[id];
+                      const selected = placements.includes(id);
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => togglePlacement(id)}
+                          className={cn(
+                            "flex items-start gap-3 p-3.5 rounded-2xl border-2 transition-all text-left active:scale-[0.98]",
+                            selected ? "border-primary bg-primary/5" : "border-border bg-secondary/10 hover:border-primary/30"
+                          )}
+                        >
+                          <Icon className={cn("h-5 w-5 mt-0.5 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
+                          <div className="flex-1 min-w-0">
+                            <p className={cn("text-xs font-black uppercase tracking-tight", selected ? "text-primary" : "text-foreground")}>{meta.label}</p>
+                            <p className="text-[10px] text-muted-foreground font-semibold mt-0.5 leading-snug">{meta.description}</p>
+                          </div>
+                          <div className={cn(
+                            "h-5 w-5 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 transition-colors",
+                            selected ? "bg-primary border-primary text-white" : "border-muted-foreground/30"
+                          )}>
+                            {selected && <Check className="h-3 w-3" />}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -709,7 +755,7 @@ export default function AdvertisePage() {
                               {ad.is_active ? "Active" : "Paused"}
                             </Badge>
                             <span className="text-[9px] text-muted-foreground font-black uppercase tracking-widest">
-                              {ad.placement === "feed" ? "Home Feed" : "Reels"} · Sponsored
+                              {formatPlacementLabels(ad.placements ?? ad.placement)} · Sponsored
                             </span>
                           </div>
                         </div>
@@ -815,7 +861,7 @@ export default function AdvertisePage() {
                               <div className="min-w-0">
                                 <p className="font-black text-xs truncate">{ad.title}</p>
                                 <p className="text-[8px] text-muted-foreground font-black uppercase">
-                                  {ad.placement === "feed" ? "Feed" : "Reels"} · {rem}d left
+                                  {formatPlacementLabels(ad.placements ?? ad.placement)} · {rem}d left
                                 </p>
                               </div>
                             </div>

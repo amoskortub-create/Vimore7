@@ -16,8 +16,9 @@ import {
   useConnectionState,
   useTracks,
 } from "@livekit/components-react";
-import { ConnectionState, Track } from "livekit-client";
+import { AudioPresets, ConnectionState, Track } from "livekit-client";
 import { requestMediaPermissionsAndStream } from "@/lib/media-permissions";
+import { VOICE_AUDIO_CONSTRAINTS, setNativeVoiceCaptureMode } from "@/lib/voice-audio";
 import {
   Camera,
   Mic,
@@ -294,6 +295,14 @@ export function CallExperience() {
   }, [activeCall?.call.$id]);
 
   useEffect(() => {
+    const active = Boolean(activeCall);
+    setNativeVoiceCaptureMode(active, Boolean(activeCall?.call.type === "video"));
+    return () => {
+      if (active) setNativeVoiceCaptureMode(false, false);
+    };
+  }, [activeCall]);
+
+  useEffect(() => {
     if (!ringingKey) {
       audioRef.current?.pause();
       audioRef.current = null;
@@ -353,6 +362,12 @@ export function CallExperience() {
             options={{
               adaptiveStream: true,
               dynacast: true,
+              audioCaptureDefaults: VOICE_AUDIO_CONSTRAINTS,
+              publishDefaults: {
+                audioPreset: AudioPresets.speech,
+                dtx: true,
+                red: true,
+              },
             }}
             onDisconnected={() => undefined}
             onMediaDeviceFailure={(_failure, kind) => {

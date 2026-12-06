@@ -4,7 +4,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import {
   databases, client, DATABASE_ID, COL, Query,
   getFilePreview, BUCKET, formatTimeAgo,
@@ -369,12 +368,10 @@ function SupporterLeaderboard({
 export default function AnalyticsPage() {
   const router = useRouter();
   const { currentUser, isLoading: userLoading } = usePosts();
-  const { currentTrack, isExpanded } = useMusic();
   const [filter, setFilter] = useState<TimeFilter>("7d");
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const isPlayerActive = currentTrack && !isExpanded;
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const realtimeUnsub = useRef<(() => void) | null>(null);
 

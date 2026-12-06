@@ -17,7 +17,6 @@ import { PostCard } from "@/components/post/post-card";
 import { CommentNode } from "@/components/post/comment-hub";
 import { MainNav } from "@/components/layout/main-nav";
 import { usePosts, Post, PostComment } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/context/LanguageContext";
 import { cn } from "@/lib/utils";
@@ -34,9 +33,8 @@ import {
 
 export default function PostDetailPage({ id }: { id: string }) {
   const router = useRouter();
-  const { currentUser, addComment, addReply, fetchComments, activeComments, streamedComments } =
+  const { currentUser, addComment, addReply, fetchComments, activeComments, streamedComments, triggerHaptic } =
     usePosts();
-  const { triggerHaptic } = useMusic();
   const { toast } = useToast();
   const { t } = useTranslation();
 
@@ -255,7 +253,7 @@ export default function PostDetailPage({ id }: { id: string }) {
               </div>
             ) : (
               <div className="space-y-0">
-                <PostCard {...post} />
+                <PostCard {...post} disableTextCollapse />
 
                 {!post.commentsDisabled && (
                   <div ref={commentsTopRef} className="mt-4 px-3 sm:px-0 space-y-6">

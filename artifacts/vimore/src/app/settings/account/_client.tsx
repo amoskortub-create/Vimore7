@@ -26,7 +26,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
 import { usePosts } from "@/context/PostContext";
-import { useMusic } from "@/context/MusicContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
@@ -65,7 +64,6 @@ export default function AccountCenter() {
     deleteAccount,
     isLoading,
   } = usePosts();
-  const { currentTrack, isExpanded } = useMusic();
   const { t } = useTranslation();
   const { toast } = useToast();
   const router = useRouter();
@@ -114,9 +112,6 @@ export default function AccountCenter() {
   if (isLoading || !currentUser) {
     return <ProfileLoading />;
   }
-
-  const isPlayerActive = currentTrack && !isExpanded;
-  void isPlayerActive;
 
   const handleSave = async () => {
     const trimmedName = formData.name.trim();

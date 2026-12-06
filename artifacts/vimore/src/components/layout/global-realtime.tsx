@@ -8,12 +8,11 @@ import { useNotifications } from '@/context/NotificationContext';
 import { useAdminAlerts } from '@/context/AdminAlertsContext';
 import { useFeedSignal } from '@/context/FeedSignalContext';
 import { useNetwork } from '@/context/NetworkContext';
-const POST_ACTIVE_PATHS = ['/', '/reels', '/music', '/explore'];
+const POST_ACTIVE_PATHS = ['/', '/reels', '/explore'];
 
 function isPostActivePage(pathname: string): boolean {
   if (POST_ACTIVE_PATHS.includes(pathname)) return true;
   if (pathname.startsWith('/profile/')) return true;
-  if (pathname.startsWith('/music')) return true;
   return false;
 }
 

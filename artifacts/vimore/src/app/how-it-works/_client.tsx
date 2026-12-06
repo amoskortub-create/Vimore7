@@ -5,15 +5,12 @@ import {
   Gem,
   Star,
   Rocket,
-  Music2,
   Users,
   ShieldCheck,
   TrendingUp,
   Zap,
   MessageCircle,
   ShoppingBag,
-  Ticket,
-  ChevronRight,
   Globe,
 } from "lucide-react";
 import Link from "next/link";
@@ -38,7 +35,7 @@ const FEATURES = [
     label: "Creator Economy",
     title: "Earning as a Creator",
     points: [
-      { icon: TrendingUp, text: "You keep 80% of everything you earn (Gifts, Locked Posts, Locked Music, Subscriptions, LIVE). ViMore takes 20% platform fees." },
+      { icon: TrendingUp, text: "You keep 80% of everything you earn (Gifts, Locked Posts, Subscriptions, LIVE). ViMore takes 20% platform fees." },
       { icon: Gem, text: "Withdraw your Credits to real money via Orange Money or MTN MoMo." },
       { icon: ShieldCheck, text: "Every payout is reviewed by our admin & AI audit system for security." },
     ],
@@ -52,17 +49,6 @@ const FEATURES = [
       { icon: Rocket, text: "Your feed is personalised by AI — it shows the content most relevant to you." },
       { icon: Zap, text: "Reels — short videos in full-screen, designed for creators to go viral." },
       { icon: Gem, text: "Lock posts behind a Credit paywall (20–100 C) to monetise your best content." },
-    ],
-  },
-  {
-    icon: Music2,
-    gradient: "from-pink-500 to-rose-600",
-    label: "Music",
-    title: "Music & Audio",
-    points: [
-      { icon: Music2, text: "Upload and publish your own tracks, albums, and playlists — and lock tracks for Credit unlocks (80% to artist)." },
-      { icon: Zap, text: "Set a 10-second audio intro that plays when people visit your profile." },
-      { icon: Star, text: "Download tracks to listen offline — no data needed after the first play." },
     ],
   },
   {
@@ -85,17 +71,6 @@ const FEATURES = [
       { icon: ShoppingBag, text: "List products in the Marketplace — photos, price, and contact details." },
       { icon: Zap, text: "Boost your listing to get it shown to more people across the platform." },
       { icon: MessageCircle, text: "Buyers contact sellers directly through the built-in chat." },
-    ],
-  },
-  {
-    icon: Ticket,
-    gradient: "from-amber-500 to-yellow-600",
-    label: "Events",
-    title: "Events & Tickets",
-    points: [
-      { icon: Ticket, text: "Find events near you and buy tickets directly inside ViMore." },
-      { icon: Star, text: "Gift tickets to friends — they'll be notified and the ticket transfers instantly." },
-      { icon: ShieldCheck, text: "Every ticket has a unique QR code that's verified at the door." },
     ],
   },
   {
@@ -177,7 +152,7 @@ export default function HowItWorks() {
         {/* ── Feature Sections ── */}
         {FEATURES.map((f, idx) => (
           <div key={f.label}>
-            {idx === 4 && <NativeAdNode type="banner-468" id="hiw-mid" />}
+            {idx === 3 && <NativeAdNode type="banner-468" id="hiw-mid" />}
             <div className="bg-white dark:bg-[#161616] rounded-[2rem] shadow-sm border border-black/5 dark:border-white/5 overflow-hidden">
               {/* Card header */}
               <div className={cn("bg-gradient-to-r p-5 flex items-center gap-4", f.gradient)}>

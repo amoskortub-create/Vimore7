@@ -9,8 +9,11 @@ const ENDPOINT = (
 
 const PROJECT_ID = process.env.NEXT_PUBLIC_APPWRITE_PROJECT_ID || 'vimore123';
 
-// Keep every chunk strictly below nginx's 1 MB client_max_body_size and reverse-proxy limits
-export const UPLOAD_CHUNK_SIZE = 450 * 1024; // 450 KB per chunk
+// Direct Appwrite storage upload limit: 7 MB per chunk (up to 500 MB total file)
+export const UPLOAD_CHUNK_SIZE = 7 * 1024 * 1024; // 7 MB per chunk
+// Server proxy (/api/upload/chunk on Vercel) request body ceiling is 4.5 MB
+export const SERVER_PROXY_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB fallback per chunk
+const PER_CHUNK_TIMEOUT_MS = 120_000; // 2 min stall guard per chunk
 
 // ── JWT cache ──────────────────────────────────────────────────────────────
 let cachedJwt = '';
@@ -27,18 +30,18 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-async function tryGetDirectAuth(): Promise<{ mode: 'jwt'; token: string } | { mode: 'server' }> {
+async function tryGetDirectAuth(forceRefresh = false): Promise<{ mode: 'jwt'; token: string } | { mode: 'server' }> {
   const session = getSessionFromStorage();
   try {
-    const user = await withTimeout(account.get(), 4000);
-    if (cachedJwtUserId && cachedJwtUserId !== user.$id) {
+    const user = await withTimeout(account.get(), 5000);
+    if (forceRefresh || (cachedJwtUserId && cachedJwtUserId !== user.$id)) {
       cachedJwt = '';
       jwtExpiresAt = 0;
     }
-    if (cachedJwtUserId === user.$id && Date.now() < jwtExpiresAt - 60_000 && cachedJwt) {
+    if (!forceRefresh && cachedJwtUserId === user.$id && Date.now() < jwtExpiresAt - 60_000 && cachedJwt) {
       return { mode: 'jwt', token: cachedJwt };
     }
-    const { jwt } = await withTimeout(account.createJWT(), 4000);
+    const { jwt } = await withTimeout(account.createJWT(), 5000);
     cachedJwt = jwt;
     cachedJwtUserId = user.$id;
     jwtExpiresAt = Date.now() + 14 * 60 * 1000;
@@ -70,6 +73,29 @@ function normalizeUploadError(err: unknown): Error {
   return err instanceof Error ? err : new Error(msg);
 }
 
+function createChunkSignal(parentSignal?: AbortSignal): { signal: AbortSignal; cleanup: () => void; wasTimedOut: () => boolean } {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onParentAbort = () => controller.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) controller.abort();
+    else parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, PER_CHUNK_TIMEOUT_MS);
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort);
+    },
+    wasTimedOut: () => timedOut,
+  };
+}
+
 // ── Types ──────────────────────────────────────────────────────────────────
 export interface ChunkUploadOptions {
   bucketId: string;
@@ -95,40 +121,53 @@ export async function chunkedUploadToAppwrite(
     signal,
   } = opts;
 
-  const effectiveChunkSize = Math.min(chunkSize, UPLOAD_CHUNK_SIZE);
+  const requestedMaxChunk = Math.min(chunkSize, UPLOAD_CHUNK_SIZE);
   const totalSize = file.size;
 
-  if (totalSize <= effectiveChunkSize) {
+  // Prefer direct Appwrite JWT upload so we can stream 7 MB chunks straight to Appwrite
+  let auth: { mode: 'jwt'; token: string } | { mode: 'server' } = await tryGetDirectAuth();
+
+  if (
+    totalSize <= SERVER_PROXY_CHUNK_SIZE ||
+    (auth.mode === 'jwt' && totalSize <= requestedMaxChunk)
+  ) {
     return uploadSingleChunk({
       bucketId,
       fileId,
       file,
+      initialAuth: auth,
       onProgress,
       maxRetries,
       signal,
     });
   }
 
-  let auth: { mode: 'jwt'; token: string } | { mode: 'server' } =
-    typeof window !== 'undefined' ? { mode: 'server' } : await tryGetDirectAuth();
   let resolvedFileId = fileId;
   let offset = 0;
 
   while (offset < totalSize) {
     if (signal?.aborted) throw new Error('Upload cancelled');
 
-    const chunkEnd = Math.min(offset + effectiveChunkSize, totalSize);
-    const chunkFile = await safeFilePart(file.slice(offset, chunkEnd), file);
+    // Keep JWT fresh across multi-minute 2-hour video uploads
+    if (auth.mode === 'jwt' && Date.now() >= jwtExpiresAt - 60_000) {
+      auth = await tryGetDirectAuth(true);
+    }
 
     let attempt = 0;
     let lastErr: Error | null = null;
-    let switchedFallback = false;
+    let chunkEnd = offset;
 
     while (attempt < maxRetries) {
       if (signal?.aborted) throw new Error('Upload cancelled');
+
+      const modeLimit = auth.mode === 'jwt' ? requestedMaxChunk : SERVER_PROXY_CHUNK_SIZE;
+      chunkEnd = Math.min(offset + modeLimit, totalSize);
+      const chunkFile = await safeFilePart(file.slice(offset, chunkEnd), file);
+      const contentRange = `bytes ${offset}-${chunkEnd - 1}/${totalSize}`;
+      const chunkSig = createChunkSignal(signal);
+
       try {
         let res: Response;
-        const contentRange = `bytes ${offset}-${chunkEnd - 1}/${totalSize}`;
 
         if (auth.mode === 'server') {
           try {
@@ -139,25 +178,9 @@ export async function chunkedUploadToAppwrite(
               contentRange,
               includeAppwriteId: offset > 0,
               jwt: cachedJwt && Date.now() < jwtExpiresAt ? cachedJwt : undefined,
-              signal,
+              signal: chunkSig.signal,
             });
-            if (!res.ok && !switchedFallback && (res.status === 404 || res.status === 413 || res.status >= 500)) {
-              const direct = await tryGetDirectAuth();
-              if (direct.mode === 'jwt') {
-                switchedFallback = true;
-                auth = direct;
-                continue;
-              }
-            }
           } catch (serverErr) {
-            if (!switchedFallback) {
-              const direct = await tryGetDirectAuth();
-              if (direct.mode === 'jwt') {
-                switchedFallback = true;
-                auth = direct;
-                continue;
-              }
-            }
             throw serverErr;
           }
         } else {
@@ -178,19 +201,15 @@ export async function chunkedUploadToAppwrite(
               credentials: 'include',
               headers,
               body: formData,
-              signal,
+              signal: chunkSig.signal,
             });
-          } catch {
+          } catch (directErr: any) {
+            if (signal?.aborted) throw directErr;
+            // Direct CORS/network failure: switch to 2 MB server proxy fallback and retry from same offset
             auth = { mode: 'server' };
-            res = await uploadChunkViaServer({
-              bucketId,
-              fileId: resolvedFileId,
-              chunkFile,
-              contentRange,
-              includeAppwriteId: offset > 0,
-              jwt: auth.mode === 'server' ? (cachedJwt || undefined) : undefined,
-              signal,
-            });
+            lastErr = normalizeUploadError(directErr);
+            attempt++;
+            continue;
           }
         }
 
@@ -201,6 +220,15 @@ export async function chunkedUploadToAppwrite(
           break;
         }
 
+        if (auth.mode === 'jwt' && res.status === 401) {
+          const refreshed = await tryGetDirectAuth(true);
+          if (refreshed.mode === 'jwt') {
+            auth = refreshed;
+            attempt++;
+            continue;
+          }
+        }
+
         if (auth.mode === 'jwt' && (res.status === 401 || res.status === 403 || res.status === 413)) {
           auth = { mode: 'server' };
           continue;
@@ -209,12 +237,20 @@ export async function chunkedUploadToAppwrite(
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || body.message || `HTTP ${res.status}`);
       } catch (e: any) {
-        if (signal?.aborted || e?.name === 'AbortError') throw new Error('Upload cancelled');
-        lastErr = normalizeUploadError(e);
+        if (signal?.aborted) throw new Error('Upload cancelled');
+        if (chunkSig.wasTimedOut()) {
+          lastErr = new Error('Chunk upload timed out. Retrying…');
+        } else if (e?.name === 'AbortError') {
+          throw new Error('Upload cancelled');
+        } else {
+          lastErr = normalizeUploadError(e);
+        }
         attempt++;
         if (attempt < maxRetries) {
           await new Promise(r => setTimeout(r, 800 * attempt));
         }
+      } finally {
+        chunkSig.cleanup();
       }
     }
 
@@ -262,11 +298,12 @@ async function uploadChunkViaServer({
   });
 }
 
-// ── Single-chunk helper (≤ 450 KB) ─────────────────────────────────────────
+// ── Single-chunk helper (≤ 7 MB direct or ≤ 2 MB server proxy) ─────────────
 async function uploadSingleChunk({
   bucketId,
   fileId,
   file,
+  initialAuth,
   onProgress,
   maxRetries = 4,
   signal,
@@ -274,50 +311,43 @@ async function uploadSingleChunk({
   bucketId: string;
   fileId: string;
   file: File;
+  initialAuth?: { mode: 'jwt'; token: string } | { mode: 'server' };
   onProgress?: (pct: number) => void;
   maxRetries?: number;
   signal?: AbortSignal;
 }): Promise<{ $id: string }> {
   let auth: { mode: 'jwt'; token: string } | { mode: 'server' } =
-    typeof window !== 'undefined' ? { mode: 'server' } : await tryGetDirectAuth();
+    initialAuth ?? await tryGetDirectAuth();
   const safeFile = await safeFilePart(file, file);
 
   let attempt = 0;
   let lastErr: Error | null = null;
-  let switchedFallback = false;
 
   while (attempt < maxRetries) {
     if (signal?.aborted) throw new Error('Upload cancelled');
+    const chunkSig = createChunkSignal(signal);
     try {
       let res: Response;
       if (auth.mode === 'server') {
-        try {
-          res = await uploadChunkViaServer({
+        if (safeFile.size > SERVER_PROXY_CHUNK_SIZE) {
+          chunkSig.cleanup();
+          return chunkedUploadToAppwrite({
             bucketId,
             fileId,
-            chunkFile: safeFile,
-            jwt: cachedJwt && Date.now() < jwtExpiresAt ? cachedJwt : undefined,
+            file: safeFile,
+            chunkSize: SERVER_PROXY_CHUNK_SIZE,
+            maxRetries,
+            onProgress,
             signal,
           });
-          if (!res.ok && !switchedFallback && (res.status === 404 || res.status === 413 || res.status >= 500)) {
-            const direct = await tryGetDirectAuth();
-            if (direct.mode === 'jwt') {
-              switchedFallback = true;
-              auth = direct;
-              continue;
-            }
-          }
-        } catch (serverErr) {
-          if (!switchedFallback) {
-            const direct = await tryGetDirectAuth();
-            if (direct.mode === 'jwt') {
-              switchedFallback = true;
-              auth = direct;
-              continue;
-            }
-          }
-          throw serverErr;
         }
+        res = await uploadChunkViaServer({
+          bucketId,
+          fileId,
+          chunkFile: safeFile,
+          jwt: cachedJwt && Date.now() < jwtExpiresAt ? cachedJwt : undefined,
+          signal: chunkSig.signal,
+        });
       } else {
         const formData = new FormData();
         formData.append('fileId', fileId);
@@ -332,16 +362,29 @@ async function uploadSingleChunk({
               'x-appwrite-jwt': auth.token,
             },
             body: formData,
-            signal,
+            signal: chunkSig.signal,
           });
-        } catch {
+        } catch (directErr) {
+          if (signal?.aborted) throw directErr;
           auth = { mode: 'server' };
+          if (safeFile.size > SERVER_PROXY_CHUNK_SIZE) {
+            chunkSig.cleanup();
+            return chunkedUploadToAppwrite({
+              bucketId,
+              fileId,
+              file: safeFile,
+              chunkSize: SERVER_PROXY_CHUNK_SIZE,
+              maxRetries,
+              onProgress,
+              signal,
+            });
+          }
           res = await uploadChunkViaServer({
             bucketId,
             fileId,
             chunkFile: safeFile,
             jwt: cachedJwt || undefined,
-            signal,
+            signal: chunkSig.signal,
           });
         }
       }
@@ -352,6 +395,15 @@ async function uploadSingleChunk({
         return { $id: body?.$id || fileId };
       }
 
+      if (auth.mode === 'jwt' && res.status === 401) {
+        const refreshed = await tryGetDirectAuth(true);
+        if (refreshed.mode === 'jwt') {
+          auth = refreshed;
+          attempt++;
+          continue;
+        }
+      }
+
       if (auth.mode === 'jwt' && (res.status === 401 || res.status === 403 || res.status === 413)) {
         auth = { mode: 'server' };
         continue;
@@ -360,10 +412,18 @@ async function uploadSingleChunk({
       const body = await res.json().catch(() => ({}));
       throw new Error(body.error || body.message || `HTTP ${res.status}`);
     } catch (e: any) {
-      if (signal?.aborted || e?.name === 'AbortError') throw new Error('Upload cancelled');
-      lastErr = normalizeUploadError(e);
+      if (signal?.aborted) throw new Error('Upload cancelled');
+      if (chunkSig.wasTimedOut()) {
+        lastErr = new Error('Upload timed out. Retrying…');
+      } else if (e?.name === 'AbortError') {
+        throw new Error('Upload cancelled');
+      } else {
+        lastErr = normalizeUploadError(e);
+      }
       attempt++;
       if (attempt < maxRetries) await new Promise(r => setTimeout(r, 800 * attempt));
+    } finally {
+      chunkSig.cleanup();
     }
   }
 

@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowUpRight, Check, Download, ShieldCheck, Smartphone } from "lucide-react";
+import { ArrowUpRight, Check, ShieldCheck, Smartphone } from "lucide-react";
 import { getApkDownloadUrl } from "@/lib/apk";
+import { ApkDownloadButton } from "@/components/downloads/apk-download-button";
 
 export const metadata: Metadata = {
   title: "Downloads | ViMore",
@@ -12,10 +13,10 @@ export const metadata: Metadata = {
 const apps = [
   {
     name: "ViMore",
-    version: "1.0.2",
+    version: "1.0.4",
     platform: "Android",
-    size: "14 MB",
-    description: "Social, music, marketplace, reels, and messaging in one data-light community app.",
+    size: "14.1 MB",
+    description: "Social feeds, live streaming, marketplace, reels, and messaging in one data-light community app.",
     href: getApkDownloadUrl(),
     available: true,
   },
@@ -55,7 +56,7 @@ export default function DownloadsPage() {
               Take your world with you.
             </h1>
             <p className="mt-7 max-w-xl text-base leading-7 text-white/55 sm:text-lg">
-              ViMore brings people, ideas, music, and local commerce together. Download the official Android app and stay connected to the community wherever you go.
+              ViMore brings people, ideas, live streams, and local commerce together. Download the official Android app and stay connected to the community wherever you go.
             </p>
           </div>
 
@@ -79,10 +80,7 @@ export default function DownloadsPage() {
                   <div className="mt-8 flex items-center justify-between gap-4">
                     <span className="text-xs font-bold text-white/35">{app.size}</span>
                     {app.available ? (
-                      <a href={app.href} download className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-3 text-xs font-black text-[#101014] transition-transform hover:-translate-y-0.5" aria-label="Download ViMore APK">
-                        <Download className="h-4 w-4" />
-                        Download APK
-                      </a>
+                      <ApkDownloadButton href={app.href} />
                     ) : (
                       <span className="rounded-full border border-white/10 px-5 py-3 text-xs font-bold text-white/30">In development</span>
                     )}
@@ -102,7 +100,7 @@ export default function DownloadsPage() {
             <div className="grid gap-6 sm:grid-cols-3">
               {[
                 ["Connect", "Find your people, share moments, and keep conversations moving."],
-                ["Create", "Publish posts, reels, music, and ideas that deserve a place to grow."],
+                ["Create", "Publish posts, reels, live streams, and ideas that deserve a place to grow."],
                 ["Discover", "Explore local stores, creators, culture, and opportunities in one place."],
               ].map(([title, text]) => (
                 <div key={title}>

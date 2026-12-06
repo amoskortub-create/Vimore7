@@ -16,6 +16,7 @@ import {
   useTracks,
 } from '@livekit/components-react';
 import {
+  AudioPresets,
   ConnectionState,
   LocalAudioTrack,
   LocalVideoTrack,
@@ -58,6 +59,12 @@ import { authFetch } from '@/lib/auth-fetch';
 import { isMediaUrl } from '@/lib/appwrite';
 import { consumePendingHostMediaStream } from '@/lib/live-media-handoff';
 import { requestMediaPermissionsAndStream } from '@/lib/media-permissions';
+import {
+  VOICE_AUDIO_BITRATE,
+  VOICE_AUDIO_CONSTRAINTS,
+  createCleanVoiceStream,
+  setNativeVoiceCaptureMode,
+} from '@/lib/voice-audio';
 import {
   LIVE_BEAUTY_FILTERS,
   LIVE_FACE_STICKERS,
@@ -283,6 +290,9 @@ function HostRoomInner({
           await localParticipant.publishTrack(lkAudio, {
             source: Track.Source.Microphone,
             name: 'host-microphone',
+            audioPreset: AudioPresets.speech,
+            dtx: true,
+            red: true,
           });
           if (!cancelled) {
             publishedAudioTrackRef.current = lkAudio;
@@ -393,6 +403,7 @@ function HostRoomInner({
     if (typeof deviceMem === 'number' && deviceMem <= 1) return;
 
     let cancelled = false;
+    let voiceReplayCleanup: (() => void) | null = null;
     let totalRecordedBytes = recordedChunksRef.current.reduce((sum, c) => sum + c.blob.size, 0);
     const isLiteDevice = Boolean(lowBandwidth || (typeof deviceMem === 'number' && deviceMem <= 3));
     const MAX_REPLAY_BYTES = isLiteDevice ? 10 * 1024 * 1024 : 14 * 1024 * 1024;
@@ -437,10 +448,20 @@ function HostRoomInner({
           ? 'video/mp4'
           : '';
 
-        const recorder = new MediaRecorder(localStream, {
+        const cleanVoice = createCleanVoiceStream(localStream);
+        voiceReplayCleanup = cleanVoice.cleanup;
+        const cleanAudioTrack = cleanVoice.stream.getAudioTracks()[0];
+        const recorderStream = cleanAudioTrack
+          ? new MediaStream([
+              ...localStream.getVideoTracks(),
+              cleanAudioTrack,
+            ])
+          : localStream;
+
+        const recorder = new MediaRecorder(recorderStream, {
           ...(mimeType ? { mimeType } : {}),
           videoBitsPerSecond: isLiteDevice ? 140_000 : 200_000,
-          audioBitsPerSecond: 32_000,
+          audioBitsPerSecond: VOICE_AUDIO_BITRATE,
         });
 
         let lastChunkTimeSec = Math.max(0, (Date.now() - streamStartMsRef.current) / 1000);
@@ -462,12 +483,16 @@ function HostRoomInner({
           }
         };
         recorder.onstop = () => {
+          voiceReplayCleanup?.();
+          voiceReplayCleanup = null;
           if (stopResolve) stopResolve();
         };
 
         recorder.start(4_000);
         mediaRecorderRef.current = recorder;
       } catch {
+        voiceReplayCleanup?.();
+        voiceReplayCleanup = null;
         // Browser does not support MediaRecorder with active tracks
       }
     }, 1200);
@@ -481,6 +506,8 @@ function HostRoomInner({
           mediaRecorderRef.current.stop();
         }
       } catch {}
+      voiceReplayCleanup?.();
+      voiceReplayCleanup = null;
       mediaRecorderRef.current = null;
     };
   }, [live.save_replay, lowBandwidth, localStream, recordedChunksRef, flushRecorderRef]);
@@ -1283,6 +1310,7 @@ export function LiveHostScreen({
 
   // Claim pre-started stream from GoLiveModal OR acquire fresh camera + mic immediately
   useEffect(() => {
+    setNativeVoiceCaptureMode(true, true);
     const handoffStream = consumePendingHostMediaStream(initialLive.$id);
     if (handoffStream) {
       localStreamRef.current = handoffStream;
@@ -1297,6 +1325,7 @@ export function LiveHostScreen({
     }
 
     return () => {
+      setNativeVoiceCaptureMode(false, false);
       stopAllLocalTracks();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1400,11 +1429,15 @@ export function LiveHostScreen({
     () => ({
       adaptiveStream: true,
       dynacast: true,
+      audioCaptureDefaults: VOICE_AUDIO_CONSTRAINTS,
       videoCaptureDefaults: {
         resolution: VideoPresets.h360.resolution,
       },
       publishDefaults: {
         simulcast: false,
+        audioPreset: AudioPresets.speech,
+        dtx: true,
+        red: true,
         videoEncoding: {
           maxBitrate: initialLowBwRef.current ? 220_000 : 420_000,
           maxFramerate: initialLowBwRef.current ? 15 : 20,

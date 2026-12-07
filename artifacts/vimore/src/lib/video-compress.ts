@@ -7,6 +7,7 @@ const TARGET_COMPRESSED_BYTES = 380 * 1024 * 1024; // Target ~380 MB (< 500 MB c
 
 export interface VideoCompressionOptions {
   maxDurationSec?: number;
+  knownDuration?: number;
   compressThresholdBytes?: number;
   maxFileBytes?: number;
   targetVideoBitrate?: number;
@@ -264,8 +265,19 @@ export async function validateAndCompressVideo(
   const thresholdBytes = opts.compressThresholdBytes ?? COMPRESS_THRESHOLD_BYTES;
   const maxFileBytes = opts.maxFileBytes ?? MAX_APPWRITE_FILE_BYTES;
 
-  opts.onProgress?.(0.05, 'Checking video…');
-  const { duration, width, height } = await readVideoMetadata(file);
+  const hasKnownDuration = typeof opts.knownDuration === 'number' && Number.isFinite(opts.knownDuration) && opts.knownDuration > 0;
+  let duration = hasKnownDuration ? opts.knownDuration! : 0;
+  let width = 0;
+  let height = 0;
+
+  // Skip slow video element metadata loading if duration is already known and no compression is needed
+  if (!hasKnownDuration || file.size > thresholdBytes) {
+    opts.onProgress?.(0.05, 'Checking video…');
+    const meta = await readVideoMetadata(file);
+    if (!hasKnownDuration) duration = meta.duration;
+    width = meta.width;
+    height = meta.height;
+  }
 
   if (maxDurationSec && duration > maxDurationSec) {
     const hours = maxDurationSec >= 3600 ? `${(maxDurationSec / 3600).toFixed(0)} hours` : `${Math.round(maxDurationSec / 60)} minutes`;

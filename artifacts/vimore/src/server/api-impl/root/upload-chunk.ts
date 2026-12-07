@@ -17,26 +17,59 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Storage credentials are not configured.' }, { status: 500 });
     }
 
-    const incoming = await req.formData();
-    const bucketId = String(incoming.get('bucketId') || '').trim();
-    const fileId = String(incoming.get('fileId') || 'unique()').trim() || 'unique()';
-    const file = incoming.get('file');
+    const reqContentType = (req.headers.get('content-type') || '').toLowerCase();
+    let bucketId = '';
+    let fileId = 'unique()';
+    let fileBuf: Buffer;
+    let rawName = 'upload.bin';
+    let mimeType = 'application/octet-stream';
+    let contentRange = req.headers.get('content-range') || '';
+    let appwriteId = req.headers.get('x-appwrite-id') || '';
 
-    if (!ALLOWED_BUCKETS.has(bucketId)) {
-      return NextResponse.json({ error: 'Invalid storage bucket.' }, { status: 400 });
-    }
-    if (!(file instanceof Blob)) {
-      return NextResponse.json({ error: 'Missing file payload.' }, { status: 400 });
+    if (reqContentType.includes('multipart/form-data')) {
+      const incoming = await req.formData();
+      bucketId = String(incoming.get('bucketId') || '').trim();
+      fileId = String(incoming.get('fileId') || 'unique()').trim() || 'unique()';
+      const file = incoming.get('file');
+
+      if (!ALLOWED_BUCKETS.has(bucketId)) {
+        return NextResponse.json({ error: 'Invalid storage bucket.' }, { status: 400 });
+      }
+      if (!(file instanceof Blob)) {
+        return NextResponse.json({ error: 'Missing file payload.' }, { status: 400 });
+      }
+
+      const arrayBuf = await file.arrayBuffer();
+      fileBuf = Buffer.from(arrayBuf);
+      rawName = ((file as File).name || 'upload.bin').replace(/[\r\n"]/g, '_');
+      mimeType = ((file as File).type || 'application/octet-stream').replace(/[\r\n]/g, '');
+      contentRange = contentRange || String(incoming.get('contentRange') || '').trim();
+      appwriteId = appwriteId || String(incoming.get('appwriteId') || '').trim();
+    } else {
+      bucketId = (req.headers.get('x-bucket-id') || '').trim();
+      fileId = (req.headers.get('x-file-id') || 'unique()').trim() || 'unique()';
+
+      if (!ALLOWED_BUCKETS.has(bucketId)) {
+        return NextResponse.json({ error: 'Invalid storage bucket.' }, { status: 400 });
+      }
+
+      const encodedName = req.headers.get('x-file-name') || 'upload.bin';
+      let decodedName = encodedName;
+      try {
+        decodedName = decodeURIComponent(encodedName);
+      } catch {
+        // fallback to raw header
+      }
+      rawName = decodedName.replace(/[\r\n"]/g, '_');
+      mimeType = (req.headers.get('x-file-type') || 'application/octet-stream').replace(/[\r\n]/g, '');
+      const arrayBuf = await req.arrayBuffer();
+      fileBuf = Buffer.from(arrayBuf);
     }
 
-    const arrayBuf = await file.arrayBuffer();
-    const fileBuf = Buffer.from(arrayBuf);
     if (fileBuf.byteLength === 0) {
       return NextResponse.json({ error: 'Empty file payload.' }, { status: 400 });
     }
 
-    const rawName = ((file as File).name || 'upload.bin').replace(/[\r\n"]/g, '_');
-    const mimeType = ((file as File).type || 'application/octet-stream').replace(/[\r\n]/g, '');
     const boundary = `----ViMoreChunk${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
     const prefix = Buffer.from(
@@ -58,11 +91,10 @@ export async function POST(req: NextRequest) {
       'content-length': String(multipartBody.byteLength),
     };
 
-    const contentRange = req.headers.get('content-range') || String(incoming.get('contentRange') || '').trim();
-    const appwriteId = req.headers.get('x-appwrite-id') || String(incoming.get('appwriteId') || '').trim();
     if (contentRange) headers['content-range'] = contentRange;
     if (appwriteId) headers['x-appwrite-id'] = appwriteId;
 
+    // Self-hosted Coolify server has a 24h timeout; allow up to 30m per 7 MB chunk for slow mobile links
     const appwriteRes = await fetch(
       `${APPWRITE_ENDPOINT}/storage/buckets/${encodeURIComponent(bucketId)}/files`,
       {
@@ -70,7 +102,7 @@ export async function POST(req: NextRequest) {
         headers,
         body: multipartBody,
         cache: 'no-store',
-        signal: AbortSignal.timeout(25_000),
+        signal: AbortSignal.timeout(1_800_000),
       }
     );
 

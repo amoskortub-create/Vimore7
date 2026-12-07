@@ -156,7 +156,6 @@ export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose
       if (selectedFile) {
         const { uploadLargeViaClient } = await import('@/lib/upload');
         finalFileId = await uploadLargeViaClient(selectedFile, BUCKET_STORIES, undefined, {
-          timeoutMs: 240_000,
           onProgress: (pct) => setUploadProgress(Math.min(95, Math.round(pct * 95))),
         });
         finalImageUrl = getFileUrl(BUCKET_STORIES, finalFileId);

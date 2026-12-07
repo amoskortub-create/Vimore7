@@ -127,7 +127,7 @@ export async function uploadBufferToAppwriteBucket(params: {
         headers,
         body: multipartBody,
         cache: 'no-store',
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(600_000),
       }
     );
 

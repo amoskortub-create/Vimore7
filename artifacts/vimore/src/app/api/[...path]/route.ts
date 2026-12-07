@@ -91,7 +91,7 @@ import * as LiveRecording from '@/server/api-impl/root/live/recording';
 import * as WebhooksRecording from '@/server/api-impl/root/webhooks/recording';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 30;
+export const maxDuration = 86400;
 
 type Handler = Partial<Record<'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'OPTIONS', (...args: any[]) => Promise<Response> | Response>>;
 

@@ -189,7 +189,6 @@ export default function AdvertisePage() {
 
       const { uploadLargeViaClient } = await import('@/lib/upload');
       const fileId = await uploadLargeViaClient(videoFile, BUCKET.POST_MEDIA, undefined, {
-        timeoutMs: 180_000,
         onProgress: (pct) => setUploadProgress(Math.min(75, 5 + Math.round(pct * 70))),
       });
       uploadedFileId = fileId;

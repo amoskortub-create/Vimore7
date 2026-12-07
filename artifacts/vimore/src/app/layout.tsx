@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 
-export const maxDuration = 30;
+export const maxDuration = 86400;
 import './globals.css';
 import { Toaster } from "@/components/ui/toaster";
 import { PostProvider } from "@/context/PostContext";

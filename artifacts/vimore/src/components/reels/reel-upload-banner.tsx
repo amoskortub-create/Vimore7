@@ -37,9 +37,9 @@ export function ReelUploadBanner() {
         {/* Label + progress bar */}
         <div className="flex-1 min-w-0">
           <p className={cn(
-            "text-sm font-bold truncate",
+            "text-sm font-bold",
+            job.status === 'error'       ? "line-clamp-2 text-red-400 leading-snug" : "truncate",
             job.status === 'done'        && "text-green-400",
-            job.status === 'error'       && "text-red-400",
             (isActive)                   && "text-white",
           )}>
             {job.status === 'error' ? job.error || 'Upload failed' : job.label}

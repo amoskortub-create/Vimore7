@@ -8,6 +8,8 @@ export interface LargeUploadOptions {
   onProgress?: (pct: number) => void;
   timeoutMs?: number;
   chunkSize?: number;
+  initialOffset?: number;
+  onChunkUploaded?: (nextOffset: number, resolvedFileId: string) => void;
 }
 
 export async function optimizeAndBufferImage(
@@ -75,11 +77,9 @@ export async function uploadViaClient(
   bucketId: string,
   customFileId?: string
 ): Promise<string> {
-  // Large 2-hour videos up to 500 MB rely on per-chunk stall timeouts instead of a short 4-minute cutoff
-  const adaptiveTimeoutMs = Math.max(600_000, Math.ceil(file.size / (20 * 1024)) * 1000);
+  // Rely on per-chunk stall watchdogs (and Coolify 24h server limit) instead of short wall-clock cutoffs
   return uploadLargeViaClient(file, bucketId, customFileId, {
     chunkSize: UPLOAD_CHUNK_SIZE,
-    timeoutMs: adaptiveTimeoutMs,
   });
 }
 
@@ -109,6 +109,8 @@ export async function uploadLargeViaClient(
       fileId,
       file: preparedFile,
       chunkSize: opts?.chunkSize ?? UPLOAD_CHUNK_SIZE,
+      initialOffset: opts?.initialOffset,
+      onChunkUploaded: opts?.onChunkUploaded,
       onProgress: opts?.onProgress,
       signal,
     });

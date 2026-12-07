@@ -27,7 +27,7 @@ import * as VerifyApprove from '@/server/api-impl/admin/verify-approve';
 import * as VerifyReject from '@/server/api-impl/admin/verify-reject';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 30;
+export const maxDuration = 86400;
 
 type Handler = Partial<Record<'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'OPTIONS', (req: NextRequest) => Promise<Response> | Response>>;
 

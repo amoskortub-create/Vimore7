@@ -10,7 +10,7 @@ import * as Token from '@/server/api-impl/oauth/token';
 import * as UserInfo from '@/server/api-impl/oauth/userinfo';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 20;
+export const maxDuration = 86400;
 
 type Handler = Partial<Record<'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'OPTIONS', (req: NextRequest) => Promise<Response> | Response>>;
 

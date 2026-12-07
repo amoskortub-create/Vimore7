@@ -54,6 +54,21 @@ async function tryGetDirectAuth(forceRefresh = false): Promise<{ mode: 'jwt'; to
   }
 }
 
+async function readBlobWithFileReader(blob: Blob): Promise<ArrayBuffer> {
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Invalid FileReader result'));
+      }
+    };
+    reader.onerror = () => reject(reader.error || new Error('FileReader failed'));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
 async function safeFilePart(chunk: Blob, file: File): Promise<File> {
   const name = file.name && file.name.trim() ? file.name : 'upload.bin';
   const type = file.type && file.type.trim() ? file.type : 'application/octet-stream';
@@ -61,12 +76,27 @@ async function safeFilePart(chunk: Blob, file: File): Promise<File> {
     const buffer = await chunk.arrayBuffer();
     return new File([buffer], name, { type });
   } catch {
-    throw new Error('Could not read the selected file from your device. Please pick it again.');
+    try {
+      const buffer = await readBlobWithFileReader(chunk);
+      return new File([buffer], name, { type });
+    } catch {
+      if (chunk.size > 0) {
+        try {
+          return new File([chunk], name, { type });
+        } catch {
+          /* fall through to readable error */
+        }
+      }
+      throw new Error('Could not read the selected file from your device. Please pick it again.');
+    }
   }
 }
 
 function normalizeUploadError(err: unknown): Error {
   const msg = err instanceof Error ? err.message : String(err || 'Upload failed');
+  if (/notreadableerror|could not be read|permission.*read|not found/i.test(msg)) {
+    return new Error('Could not read the selected file from your device. Please pick it again.');
+  }
   if (/failed to fetch|networkerror|load failed/i.test(msg)) {
     return new Error('Network connection interrupted during upload. Please check your signal and try again.');
   }

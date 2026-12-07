@@ -1243,25 +1243,29 @@ export default function ReelsPage() {
   const reelFeed = useMemo<ReelFeedItem[]>(() => {
     const seed = sessionSeed.current;
     const videoCampaignsRaw = seededShuffle(
-      campaigns.filter((c: any) => isCampaignActiveAndValid(c) && matchesAdPlacement(c, 'reel') && isCampaignVideo(c) && c.media_url),
+      campaigns.filter((c: any) => isCampaignActiveAndValid(c) && matchesAdPlacement(c, 'reel') && Boolean(c.media_url)),
       seed + 10
     );
-    const videoCampaigns = videoCampaignsRaw.map((c) => ({
-      $id: c.$id,
-      user: { name: "ViMore Official", username: "vimore", avatar: "/icon.svg", isVerified: true, role: "Global Node" },
-      content: c.content || c.details || c.title || "",
-      time: c.timestamp || "Now",
-      likes: c.impressions || 0,
-      unlikes: 0,
-      comments: 0,
-      shares: c.clicks || 0,
-      views: c.impressions || 0,
-      videoUrl: c.media_url,
-      isCampaignReel: true,
-      campaignTitle: c.title || c.business_name,
-      actionUrl: c.action_url,
-      actionLabel: c.action_label,
-    } as unknown as ReelFeedItem));
+    const videoCampaigns = videoCampaignsRaw.map((c) => {
+      const isVid = isCampaignVideo(c);
+      return {
+        $id: c.$id,
+        user: { name: "ViMore Official", username: "vimore", avatar: "/icon.svg", isVerified: true, role: "Global Node" },
+        content: c.content || c.details || c.title || "",
+        time: c.timestamp || "Now",
+        likes: c.impressions || 0,
+        unlikes: 0,
+        comments: 0,
+        shares: c.clicks || 0,
+        views: c.impressions || 0,
+        videoUrl: isVid ? c.media_url : undefined,
+        image: !isVid ? c.media_url : undefined,
+        isCampaignReel: true,
+        campaignTitle: c.title || c.business_name,
+        actionUrl: c.action_url,
+        actionLabel: c.action_label,
+      } as unknown as ReelFeedItem;
+    });
 
     const boostedReels: ReelFeedItem[] = seededShuffle(
       (posts || []).filter((p: any) => p.isBoosted && p.type === 'reel'),

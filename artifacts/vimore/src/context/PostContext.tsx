@@ -393,6 +393,7 @@ interface PostContextType {
   refreshProfiles: () => Promise<any[]>;
   refreshClusters: () => Promise<void>;
   refreshFeed: () => Promise<void>;
+  refreshCampaigns: () => Promise<void>;
   refreshStories: () => Promise<void>;
   recordView: (postId: string) => Promise<void>;
   recordStoryView: (storyId: string) => Promise<void>;
@@ -1876,9 +1877,20 @@ export function PostProvider({ children }: { children: ReactNode }) {
       const res = await databases.listDocuments(DATABASE_ID, COL.AD_CAMPAIGNS, [
         Query.equal('is_active', true),
         Query.orderDesc('$createdAt'),
-        Query.limit(50),
+        Query.limit(100),
       ]);
-      setCampaignsState(res.documents);
+      if (Array.isArray(res.documents)) {
+        setCampaignsState(res.documents);
+        return;
+      }
+    } catch { /* fallback to server endpoint */ }
+    try {
+      const apiRes = await fetch('/api/advertise/active', { cache: 'no-store' });
+      if (!apiRes.ok) return;
+      const data = await apiRes.json().catch(() => null);
+      if (Array.isArray(data?.campaigns)) {
+        setCampaignsState(data.campaigns);
+      }
     } catch { /* ignore */ }
   }, []);
 
@@ -4460,7 +4472,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
         is_active: true,
         impressions: 0,
         clicks: 0,
-        placement: d.placement || 'story',
+        placement: d.placement || 'feed,reel,story,download',
         type: d.type || 'photo',
         action_url: d.actionUrl || '',
         action_label: d.actionLabel || 'Learn More',
@@ -5159,7 +5171,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
     fetchProfileByUsername, fetchProfilePosts, fetchReels, searchAllUsers, fetchComments,
     refreshProfiles,
     refreshClusters,
-    refreshFeed, refreshStories,
+    refreshFeed, refreshStories, refreshCampaigns: loadCampaigns,
     chatLastMessageAt,
     chatLastIncomingAt,
     chatReadReceipts,

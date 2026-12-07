@@ -52,12 +52,11 @@ export function parsePlacements(placementRaw?: unknown): AdPlacement[] {
         if (norm) out.add(norm);
       }
     }
-    return out.size > 0 ? Array.from(out) : ['feed'];
+    return out.size > 0 ? Array.from(out) : [...AD_PLACEMENTS];
   }
 
   const str = String(placementRaw || '').trim().toLowerCase();
-  if (!str) return ['feed'];
-  if (str === 'all') return [...AD_PLACEMENTS];
+  if (!str || str === 'all') return [...AD_PLACEMENTS];
 
   const out = new Set<AdPlacement>();
   for (const part of str.split(/[,\s|]+/)) {
@@ -106,7 +105,21 @@ export function isCampaignActiveAndValid(campaign: any): boolean {
 }
 
 export function isCampaignVideo(campaign: any): boolean {
-  return String(campaign?.type || '').toLowerCase() === 'video';
+  const type = String(campaign?.type || '').toLowerCase();
+  if (type === 'video') return true;
+  const mediaUrl = String(campaign?.media_url || '');
+  return /\.(mp4|mov|webm|m4v)(\?|$)/i.test(mediaUrl);
+}
+
+export function seededShuffle<T>(arr: T[], seed: number): T[] {
+  const result = [...arr];
+  let s = seed | 0;
+  for (let i = result.length - 1; i > 0; i--) {
+    s = (Math.imul(s, 1664525) + 1013904223) | 0;
+    const j = (s >>> 0) % (i + 1);
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
 }
 
 export function pickRandomCampaign<T extends { $id?: string }>(
@@ -119,6 +132,71 @@ export function pickRandomCampaign<T extends { $id?: string }>(
   const source = pool.length > 0 ? pool : list;
   const idx = Math.floor(Math.random() * source.length);
   return source[idx] ?? source[0];
+}
+
+const memoryDeckSeen = new Map<string, string[]>();
+const memoryDeckLast = new Map<string, string>();
+
+/**
+ * Fair shuffled-deck selector for imperative ad triggers (Downloads, Between Stories).
+ * Tracks seen ad IDs in sessionStorage (with in-memory fallback) so EVERY active ad
+ * is shown randomly once before any ad repeats.
+ */
+export function pickNextFairRandomCampaign<T extends { $id?: string }>(
+  list: T[],
+  placementKey: AdPlacement | string
+): T | null {
+  if (!list || list.length === 0) return null;
+  if (list.length === 1) return list[0];
+
+  const seenStorageKey = `vm_seen_ads_${placementKey}`;
+  const lastStorageKey = `vm_last_ad_${placementKey}`;
+
+  let seenIds: string[] = memoryDeckSeen.get(seenStorageKey) || [];
+  let lastId: string | null = memoryDeckLast.get(lastStorageKey) || null;
+
+  if (typeof window !== 'undefined') {
+    try {
+      const rawSeen = window.sessionStorage.getItem(seenStorageKey);
+      if (rawSeen) {
+        const parsed = JSON.parse(rawSeen);
+        if (Array.isArray(parsed)) seenIds = parsed.filter((x) => typeof x === 'string');
+      }
+      lastId = window.sessionStorage.getItem(lastStorageKey) || lastId;
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+
+  const seenSet = new Set(seenIds);
+  let pool = list.filter((c) => c.$id && !seenSet.has(c.$id));
+  let nextSeenIds = [...seenIds];
+
+  // Start a fresh cycle once every active ad has been shown
+  if (pool.length === 0) {
+    nextSeenIds = [];
+    const withoutLast = lastId ? list.filter((c) => c.$id !== lastId) : list;
+    pool = withoutLast.length > 0 ? withoutLast : list;
+  }
+
+  const picked = pool[Math.floor(Math.random() * pool.length)] ?? list[0];
+  const pickedId = picked?.$id;
+
+  if (pickedId) {
+    const updatedSeen = [...nextSeenIds.filter((id) => id !== pickedId), pickedId];
+    memoryDeckSeen.set(seenStorageKey, updatedSeen);
+    memoryDeckLast.set(lastStorageKey, pickedId);
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(seenStorageKey, JSON.stringify(updatedSeen));
+        window.sessionStorage.setItem(lastStorageKey, pickedId);
+      } catch {
+        /* ignore storage errors */
+      }
+    }
+  }
+
+  return picked;
 }
 
 /**
@@ -156,6 +234,11 @@ export function buildRandomAdSlots(
   return slots;
 }
 
+/**
+ * Fair shuffled-deck slot selector: cycles through a randomly shuffled deck of ALL
+ * active campaigns before repeating any campaign, and avoids back-to-back repeats
+ * across cycle boundaries.
+ */
 export function pickCampaignForSlot<T extends { $id?: string }>(
   campaigns: T[],
   slotOrdinal: number,
@@ -163,6 +246,20 @@ export function pickCampaignForSlot<T extends { $id?: string }>(
 ): T | null {
   if (!campaigns || campaigns.length === 0) return null;
   if (campaigns.length === 1) return campaigns[0];
-  const idx = Math.floor(seededUnit(sessionSeed + 7919, slotOrdinal) * campaigns.length);
-  return campaigns[idx % campaigns.length] ?? campaigns[0];
+
+  const len = campaigns.length;
+  const cycle = Math.floor(slotOrdinal / len);
+  const offset = slotOrdinal % len;
+
+  const deck = seededShuffle(campaigns, sessionSeed + cycle * 10007 + 7919);
+
+  if (cycle > 0 && offset === 0) {
+    const prevDeck = seededShuffle(campaigns, sessionSeed + (cycle - 1) * 10007 + 7919);
+    const prevLastId = prevDeck[len - 1]?.$id;
+    if (prevLastId && deck[0]?.$id === prevLastId) {
+      [deck[0], deck[1]] = [deck[1], deck[0]];
+    }
+  }
+
+  return deck[offset] ?? campaigns[0];
 }

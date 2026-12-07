@@ -33,18 +33,8 @@ import {
   isCampaignVideo,
   matchesAdPlacement,
   pickCampaignForSlot,
+  seededShuffle,
 } from "@/lib/ad-placement";
-
-function seededShuffle<T>(arr: T[], seed: number): T[] {
-  const result = [...arr];
-  let s = seed;
-  for (let i = result.length - 1; i > 0; i--) {
-    s = (s * 1664525 + 1013904223) & 0xffffffff;
-    const j = Math.abs(s) % (i + 1);
-    [result[i], result[j]] = [result[j], result[i]];
-  }
-  return result;
-}
 
 function FeedStoreStrip() {
   const router = useRouter();

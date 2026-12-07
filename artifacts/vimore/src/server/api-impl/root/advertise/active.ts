@@ -12,7 +12,7 @@ export async function GET() {
     const res = await db.listDocuments(DATABASE_ID, COL.AD_CAMPAIGNS, [
       Query.equal('is_active', true),
       Query.orderDesc('$createdAt'),
-      Query.limit(50),
+      Query.limit(100),
     ]);
 
     const active = res.documents.filter((doc: any) => isCampaignActiveAndValid(doc));

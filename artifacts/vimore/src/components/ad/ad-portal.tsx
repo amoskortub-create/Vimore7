@@ -9,7 +9,7 @@ import {
   isCampaignActiveAndValid,
   isCampaignVideo,
   matchesAdPlacement,
-  pickRandomCampaign,
+  pickNextFairRandomCampaign,
 } from '@/lib/ad-placement';
 import { Zap, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -34,7 +34,7 @@ export function AdPortal() {
 
   const downloadCampaigns = useMemo(() => {
     const byId = new Map<string, any>();
-    for (const c of [...(campaigns || []), ...(publicCampaigns || [])]) {
+    for (const c of [...(publicCampaigns || []), ...(campaigns || [])]) {
       if (!c?.$id) continue;
       if (!isCampaignActiveAndValid(c)) continue;
       if (!matchesAdPlacement(c, 'download')) continue;
@@ -49,7 +49,7 @@ export function AdPortal() {
     if (isAdPortalOpen && !wasOpenRef.current) {
       wasOpenRef.current = true;
       refreshPublicCampaigns();
-      setSelectedCampaign(pickRandomCampaign(downloadCampaigns));
+      setSelectedCampaign(pickNextFairRandomCampaign(downloadCampaigns, 'download'));
     } else if (!isAdPortalOpen) {
       wasOpenRef.current = false;
       setSelectedCampaign(null);
@@ -60,7 +60,7 @@ export function AdPortal() {
   // If publicCampaigns arrive slightly after opening and nothing was selected yet, pick one randomly
   useEffect(() => {
     if (isAdPortalOpen && !selectedCampaign && downloadCampaigns.length > 0) {
-      setSelectedCampaign(pickRandomCampaign(downloadCampaigns));
+      setSelectedCampaign(pickNextFairRandomCampaign(downloadCampaigns, 'download'));
     }
   }, [isAdPortalOpen, selectedCampaign, downloadCampaigns]);
 

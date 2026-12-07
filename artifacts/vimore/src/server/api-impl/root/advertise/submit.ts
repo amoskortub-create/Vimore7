@@ -5,7 +5,7 @@ import { COL } from '@/lib/appwrite';
 import { CREDIT_PRICES } from '@/lib/credit-pricing';
 import { roundCredits } from '@/lib/transaction-fee';
 import { getAuthenticatedProfile, getUserBalance } from '@/lib/server-helpers';
-import { serializePlacements } from '@/lib/ad-placement';
+import { AD_PLACEMENTS, serializePlacements } from '@/lib/ad-placement';
 
 const COST_PER_DAY = CREDIT_PRICES.adPerDay;
 
@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
     const details = String(body.details || '').trim();
     const actionUrl = String(body.actionUrl || '').trim();
     const actionLabel = String(body.actionLabel || 'Learn More').trim();
-    const placement = serializePlacements(body.placements ?? body.placement);
+    const placement = serializePlacements(body.placements ?? body.placement ?? AD_PLACEMENTS);
     const days = Math.min(90, Math.max(5, Math.floor(Number(body.days || 5))));
     const mediaUrl = String(body.mediaUrl || '').trim();
     const mediaId = String(body.mediaId || '').trim();

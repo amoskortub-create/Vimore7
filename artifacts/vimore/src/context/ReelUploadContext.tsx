@@ -75,11 +75,18 @@ export function ReelUploadProvider({ children }: { children: React.ReactNode }) 
     setJob({ id, progress: 0, label: 'Preparing…', status: 'compressing' });
 
     try {
-      // ── STEP 1: Combine clips ──────────────────────────────────────────
-      const actualType = payload.clips[0]?.type || 'video/webm';
-      const ext = actualType.includes('mp4') ? 'mp4' : 'webm';
-      const combinedBlob = new Blob(payload.clips, { type: actualType });
-      const rawFile = new File([combinedBlob], `reel_${Date.now()}.${ext}`, { type: actualType });
+      // ── STEP 1: Combine clips (avoid wrapping a single File in another Blob) ──
+      const firstClip = payload.clips[0];
+      const actualType = firstClip?.type || 'video/mp4';
+      const ext = actualType.includes('mp4') ? 'mp4' : actualType.includes('quicktime') ? 'mov' : 'webm';
+      const rawFile =
+        payload.clips.length === 1 && firstClip instanceof File
+          ? firstClip
+          : new File(
+              payload.clips.length === 1 ? [firstClip] : [new Blob(payload.clips, { type: actualType })],
+              `reel_${Date.now()}.${ext}`,
+              { type: actualType }
+            );
 
       let videoFile = rawFile;
       let videoDuration = payload.totalDuration;

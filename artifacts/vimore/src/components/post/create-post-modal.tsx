@@ -16,7 +16,6 @@ import {
   X,
   ListTodo,
   PlusSquare,
-  Clapperboard,
   Play,
   Check,
   History,
@@ -202,7 +201,6 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
   const compressAbortRef = useRef<AbortController | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const videoInputRef = useRef<HTMLInputElement>(null);
   const reelVideoInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const { toast } = useToast();
@@ -442,18 +440,70 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
     const file = e.target.files?.[0];
     if (!file || !currentUser) return;
     triggerHaptic(10);
-    const { duration: dur } = await readVideoMetadata(file);
-    if (Number.isFinite(dur) && dur > MAX_VIDEO_DURATION_SEC) {
-      triggerHaptic(25);
-      toast({ variant: 'destructive', title: "Video Too Long", description: "Reel videos must be 2 hours (120 minutes) or shorter." });
+
+    try {
+      const { duration: dur } = await readVideoMetadata(file);
+      if (Number.isFinite(dur) && dur > MAX_VIDEO_DURATION_SEC) {
+        triggerHaptic(25);
+        toast({ variant: 'destructive', title: "Video Too Long", description: "Reel videos must be 2 hours (120 minutes) or shorter." });
+        e.target.value = '';
+        return;
+      }
+
+      // Buffer files up to 120 MB into memory immediately while the OS file-picker
+      // grant is active so Android/WebView cannot revoke the File handle after closing
+      // the modal or before background chunked upload / Retry runs.
+      const MEMORY_BUFFER_LIMIT = 120 * 1024 * 1024;
+      let stableFile: File = file;
+      if (file.size > 0 && file.size <= MEMORY_BUFFER_LIMIT) {
+        try {
+          const buf = await file.arrayBuffer();
+          stableFile = new File([buf], file.name || `reel_${Date.now()}.mp4`, {
+            type: file.type || 'video/mp4',
+            lastModified: file.lastModified || Date.now(),
+          });
+        } catch {
+          try {
+            const buf = await new Promise<ArrayBuffer>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => reader.result instanceof ArrayBuffer ? resolve(reader.result) : reject(new Error('Read failed'));
+              reader.onerror = () => reject(reader.error || new Error('Read failed'));
+              reader.readAsArrayBuffer(file);
+            });
+            stableFile = new File([buf], file.name || `reel_${Date.now()}.mp4`, {
+              type: file.type || 'video/mp4',
+              lastModified: file.lastModified || Date.now(),
+            });
+          } catch {
+            stableFile = file;
+          }
+        }
+      }
+
+      if (stagedReelUrl) {
+        try { URL.revokeObjectURL(stagedReelUrl); } catch {}
+      }
+      const objUrl = URL.createObjectURL(stableFile);
+      setMediaType(null);
+      setStagedFiles([]);
+      setSelectedMedia([]);
+      setStagedReelFile(stableFile);
+      setStagedReelUrl(objUrl);
+      setStagedReelDuration(Number.isFinite(dur) ? dur : 0);
+
+      // Clear input value only if we safely buffered the file in memory;
+      // for >120 MB files, keep the native input value intact until reset/re-pick.
+      if (stableFile !== file) {
+        e.target.value = '';
+      }
+    } catch {
+      toast({
+        variant: 'destructive',
+        title: 'Could not read video',
+        description: 'Could not read the selected video from your device. Please pick it again.',
+      });
       e.target.value = '';
-      return;
     }
-    const objUrl = URL.createObjectURL(file);
-    setStagedReelFile(file);
-    setStagedReelUrl(objUrl);
-    setStagedReelDuration(Number.isFinite(dur) ? dur : 0);
-    e.target.value = '';
   };
 
   const removeMedia = (index: number) => {
@@ -624,6 +674,7 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
   };
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="max-w-none w-screen h-[100dvh] m-0 rounded-none border-none flex flex-col p-0 gap-0 overflow-hidden bg-white dark:bg-background translate-x-0 translate-y-0 left-0 top-0">
@@ -634,7 +685,7 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
             <DialogTitle className="font-bold text-lg">Create post</DialogTitle>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="ghost" className={cn("font-bold text-primary text-base", ((!content.trim() && selectedMedia.length === 0 && !pollQuestion && !activeSharedPost) || isOverLimit || isCompressing || isPosting) && "opacity-50")} disabled={(!content.trim() && selectedMedia.length === 0 && !pollQuestion && !activeSharedPost) || isOverLimit || isCompressing || isPosting} onClick={handlePost}>
+            <Button variant="ghost" className={cn("font-bold text-primary text-base", ((!content.trim() && selectedMedia.length === 0 && !pollQuestion && !activeSharedPost && !stagedReelFile) || isOverLimit || isCompressing || isPosting) && "opacity-50")} disabled={(!content.trim() && selectedMedia.length === 0 && !pollQuestion && !activeSharedPost && !stagedReelFile) || isOverLimit || isCompressing || isPosting} onClick={handlePost}>
               {isPosting ? <Loader2 className="h-4 w-4 animate-spin" /> : "POST"}
             </Button>
           </div>
@@ -999,17 +1050,28 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
             <div className="px-4 pb-4 mt-2">
               <div className="relative rounded-[1.5rem] overflow-hidden border border-red-500/20 bg-black shadow-lg">
                 <video src={stagedReelUrl} className="w-full aspect-video object-cover" muted loop playsInline autoPlay />
-                <div className="absolute top-2 left-2 bg-red-500 text-white text-[9px] font-black uppercase tracking-widest px-2 py-1 rounded-full flex items-center gap-1">
+                <div className="absolute top-2 left-2 bg-red-500 text-white text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full flex items-center gap-1">
                   <Video className="h-3 w-3" /> Reel
+                  {stagedReelFile && <span className="opacity-80">· {formatBytes(stagedReelFile.size)}</span>}
                 </div>
                 <button
-                  onClick={() => { setStagedReelFile(null); if (stagedReelUrl) URL.revokeObjectURL(stagedReelUrl); setStagedReelUrl(null); setStagedReelDuration(0); }}
+                  onClick={() => {
+                    setStagedReelFile(null);
+                    if (stagedReelUrl) URL.revokeObjectURL(stagedReelUrl);
+                    setStagedReelUrl(null);
+                    setStagedReelDuration(0);
+                    if (reelVideoInputRef.current) reelVideoInputRef.current.value = '';
+                  }}
                   className="absolute top-2 right-2 bg-black/60 text-white p-1.5 rounded-full hover:bg-black/80"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <p className="text-[10px] text-muted-foreground font-bold mt-2 px-1">Add a caption above, then tap Post to upload your reel.</p>
+              <p className="text-[10px] text-muted-foreground font-bold mt-2 px-1">
+                {stagedReelFile && stagedReelFile.size > COMPRESS_THRESHOLD_BYTES
+                  ? "Over 400 MB — will compress automatically before uploading as a Reel."
+                  : "Add a caption above, then tap Post to publish your Reel."}
+              </p>
             </div>
           )}
 
@@ -1048,12 +1110,8 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
             <button onClick={() => fileInputRef.current?.click()} disabled={isPollOpen || mediaType === 'video' || selectedTheme.id !== "none" || isCompressing || !!stagedReelFile} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
               <div className="flex items-center gap-4"><ImageIcon className="h-6 w-6 text-green-500" /><span className="text-base font-medium">Photo</span>{mediaType === 'image' && <span className="text-[10px] text-muted-foreground font-bold ml-auto">{selectedMedia.length}/6</span>}</div>
             </button>
-            <button onClick={() => videoInputRef.current?.click()} disabled={isPollOpen || mediaType === 'image' || selectedTheme.id !== "none" || isCompressing || !!stagedReelFile} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
-              <div className="flex items-center gap-4"><Clapperboard className="h-6 w-6 text-blue-500" /><span className="text-base font-medium">Video</span></div>
-              <span className="text-[10px] text-muted-foreground font-bold">Up to 2h · 500 MB</span>
-            </button>
-            <button onClick={() => reelVideoInputRef.current?.click()} disabled={isPollOpen || mediaType === 'video' || mediaType === 'image' || !!stagedReelFile || isCompressing} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
-              <div className="flex items-center gap-4"><Video className="h-6 w-6 text-red-500" /><span className="text-base font-medium">Create Reel</span></div>
+            <button onClick={() => reelVideoInputRef.current?.click()} disabled={isPollOpen || mediaType === 'image' || selectedTheme.id !== "none" || !!stagedReelFile || isCompressing} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
+              <div className="flex items-center gap-4"><Video className="h-6 w-6 text-red-500" /><span className="text-base font-medium">Reel</span></div>
               <span className="text-[10px] text-muted-foreground font-bold">Up to 2h · 500 MB</span>
             </button>
             <button
@@ -1071,10 +1129,10 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
               </div>
               <span className="text-[10px] text-rose-500 font-black uppercase tracking-widest">Stream</span>
             </button>
-            <button onClick={() => toggleAction('poll')} disabled={selectedMedia.length > 0 || selectedTheme.id !== "none" || isCompressing} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
+            <button onClick={() => toggleAction('poll')} disabled={selectedMedia.length > 0 || !!stagedReelFile || selectedTheme.id !== "none" || isCompressing} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
               <div className="flex items-center gap-4"><ListTodo className="h-6 w-6 text-purple-500" /><span className="text-base font-medium">Create Poll</span></div>
             </button>
-            <button onClick={() => toggleAction('theme')} disabled={selectedMedia.length > 0 || isPollOpen || isCompressing} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
+            <button onClick={() => toggleAction('theme')} disabled={selectedMedia.length > 0 || !!stagedReelFile || isPollOpen || isCompressing} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20 disabled:opacity-30">
               <div className="flex items-center gap-4"><Palette className="h-6 w-6 text-pink-500" /><span className="text-base font-medium">Theme</span></div>
             </button>
             <button onClick={() => toggleAction('feeling')} className="w-full flex items-center justify-between p-4 transition-colors hover:bg-secondary/20">
@@ -1091,10 +1149,6 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
             POST
           </Button>
         </div>
-
-        <input type="file" ref={fileInputRef} className="hidden" accept="image/*" multiple onChange={handleFileChange} />
-        <input type="file" ref={videoInputRef} className="hidden" accept="video/*" onChange={handleFileChange} />
-        <input type="file" ref={reelVideoInputRef} className="hidden" accept="video/*" onChange={handleReelVideoChange} />
 
         <Dialog open={isTaggingSelectorOpen} onOpenChange={setIsTaggingSelectorOpen}>
           <DialogContent className="rounded-t-[2.5rem] p-0 overflow-hidden h-[80vh] flex flex-col bg-white dark:bg-card">
@@ -1154,5 +1208,15 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
         </Dialog>
       </DialogContent>
     </Dialog>
+    <input type="file" ref={fileInputRef} className="hidden" accept="image/*" multiple onChange={handleFileChange} />
+    <input
+      type="file"
+      ref={reelVideoInputRef}
+      className="hidden"
+      accept="video/*"
+      onClick={(e) => { (e.currentTarget as HTMLInputElement).value = ''; }}
+      onChange={handleReelVideoChange}
+    />
+    </>
   );
 }

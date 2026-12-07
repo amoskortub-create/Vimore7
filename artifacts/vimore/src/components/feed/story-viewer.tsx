@@ -23,7 +23,7 @@ import {
   isCampaignActiveAndValid,
   isCampaignVideo,
   matchesAdPlacement,
-  pickRandomCampaign,
+  pickNextFairRandomCampaign,
 } from "@/lib/ad-placement";
 
 const STORY_DURATION = 5000; // 5 seconds per segment
@@ -57,7 +57,6 @@ export function StoryViewer() {
   const requestRef = useRef<number | null>(null);
   const adRequestRef = useRef<number | null>(null);
   const hasRecordedCurrentSegment = useRef<string | null>(null);
-  const lastStoryAdIdRef = useRef<string | null>(null);
   const nextAdThresholdRef = useRef<number>(1 + Math.floor(Math.random() * 2));
   const trackedAdImpressionRef = useRef<string | null>(null);
 
@@ -111,9 +110,8 @@ export function StoryViewer() {
 
       const shouldShowStoryAd = nextSeenCount >= nextAdThresholdRef.current;
       if (shouldShowStoryAd && activeStoryIndex !== null && activeStoryIndex < stories.length - 1 && activeStoryCampaigns.length > 0) {
-        const picked = pickRandomCampaign(activeStoryCampaigns, lastStoryAdIdRef.current);
+        const picked = pickNextFairRandomCampaign(activeStoryCampaigns, 'story');
         if (picked) {
-          lastStoryAdIdRef.current = picked.$id;
           nextAdThresholdRef.current = nextSeenCount + 2 + Math.floor(Math.random() * 3);
           setActiveStoryAd(picked);
           setIsAdActive(true);

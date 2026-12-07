@@ -36,7 +36,7 @@ type ContactType = "url" | "whatsapp" | "call";
 type Tab = "create" | "campaigns" | "analytics";
 
 export default function AdvertisePage() {
-  const { currentUser, triggerHaptic } = usePosts();
+  const { currentUser, triggerHaptic, refreshCampaigns } = usePosts();
   const { toast } = useToast();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -49,7 +49,7 @@ export default function AdvertisePage() {
   const [contactType, setContactType] = useState<ContactType>("url");
   const [contactValue, setContactValue] = useState("");
   const [actionLabel, setActionLabel] = useState("");
-  const [placements, setPlacements] = useState<AdPlacement[]>(["feed"]);
+  const [placements, setPlacements] = useState<AdPlacement[]>([...AD_PLACEMENTS]);
   const [days, setDays] = useState(MIN_DAYS);
 
   const togglePlacement = (id: AdPlacement) => {
@@ -251,7 +251,7 @@ export default function AdvertisePage() {
       setContactValue("");
       setActionLabel("");
       setDays(MIN_DAYS);
-      setPlacements(["feed"]);
+      setPlacements([...AD_PLACEMENTS]);
       setContactType("url");
       removeVideo();
 
@@ -259,7 +259,7 @@ export default function AdvertisePage() {
         `"${savedName}" is now live across ${formatPlacementLabels(savedPlacements)} for ${savedDays} days and will auto-delete when the campaign ends.`
       );
 
-      await loadMyAds();
+      await Promise.all([loadMyAds(), refreshCampaigns()]);
       setActiveTab("campaigns");
       toast({ title: "Ad Campaign Launched!", description: "Your ad is now live." });
 
@@ -323,7 +323,7 @@ export default function AdvertisePage() {
           </Link>
           <div className="flex-1 min-w-0">
             <h1 className="font-black italic uppercase tracking-tighter text-base leading-none truncate">Advertise Your Business</h1>
-            <p className="text-[9px] text-muted-foreground font-black uppercase tracking-widest mt-0.5">Self-Service · {CREDITS_PER_DAY} Credits / day · Min 5 days</p>
+            <p className="text-[9px] text-muted-foreground font-black uppercase tracking-widest mt-0.5">Self-Service · {CREDITS_PER_DAY} Credits / day (All 4 Positions) · Min {MIN_DAYS} days</p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0 bg-secondary/40 px-3 py-1.5 rounded-xl">
             <Gem className="h-3.5 w-3.5 text-cyan-500" />
@@ -387,7 +387,7 @@ export default function AdvertisePage() {
               <div className="bg-primary/5 border-b border-primary/10 px-6 py-4">
                 <h2 className="font-black italic uppercase tracking-tighter text-base">Create Ad Campaign</h2>
                 <p className="text-[9px] text-muted-foreground font-black uppercase tracking-widest mt-0.5">
-                  {CREDITS_PER_DAY} Credits per day · Min {MIN_DAYS} days · Video only · Max {MAX_VIDEO_SECONDS}s
+                  {CREDITS_PER_DAY} Credits/day covers all 4 positions · Min {MIN_DAYS} days · Video only · Max {MAX_VIDEO_SECONDS}s
                 </p>
               </div>
 
@@ -487,16 +487,19 @@ export default function AdvertisePage() {
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                      Where Should Your Ad Appear?
+                      Where Should Your Ad Appear? ({placements.length}/4 Selected)
                     </label>
                     <button
                       type="button"
                       onClick={toggleAllPlacements}
                       className="text-[9px] font-black uppercase tracking-widest text-primary hover:underline"
                     >
-                      {allPlacementsSelected ? "Reset to Feed" : "Select All"}
+                      {allPlacementsSelected ? "Feed Only" : "Select All 4"}
                     </button>
                   </div>
+                  <p className="text-[10px] text-muted-foreground font-bold">
+                    {CREDITS_PER_DAY} Credits / day flat covers all 4 positions together (Home Feed, Reels, Between Stories &amp; Downloads) — not {CREDITS_PER_DAY} Credits each.
+                  </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {(
                       [
@@ -628,7 +631,11 @@ export default function AdvertisePage() {
                     <span className="text-xl font-black tabular-nums text-cyan-600 dark:text-cyan-400">{totalCost} Credits</span>
                   </div>
                   <div className="space-y-1 text-[9px] font-bold text-muted-foreground border-t border-cyan-200/60 dark:border-cyan-800/30 pt-2">
-                    <div className="flex justify-between"><span>Rate</span><span>{CREDITS_PER_DAY} Credits × {days} days</span></div>
+                    <div className="flex justify-between">
+                      <span>Positions ({placements.length}/4)</span>
+                      <span className="text-foreground">{allPlacementsSelected ? "All 4 Positions (Included)" : formatPlacementLabels(placements)}</span>
+                    </div>
+                    <div className="flex justify-between"><span>Flat Rate (not per position)</span><span>{CREDITS_PER_DAY} Credits × {days} days</span></div>
                     <div className="flex justify-between">
                       <span>Balance (shown)</span>
                       <span className="text-foreground">{displayBalance} Credits</span>

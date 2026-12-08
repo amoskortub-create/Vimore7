@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
     const reqContentType = (req.headers.get('content-type') || '').toLowerCase();
     let bucketId = '';
     let fileId = 'unique()';
-    let fileBuf: Buffer;
+    let fileBuf: Buffer | null;
     let rawName = 'upload.bin';
     let mimeType = 'application/octet-stream';
     let contentRange = req.headers.get('content-range') || '';
@@ -83,6 +83,7 @@ export async function POST(req: NextRequest) {
     );
     const suffix = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
     const multipartBody = Buffer.concat([prefix, fileBuf, suffix]);
+    fileBuf = null;
 
     const headers: Record<string, string> = {
       'x-appwrite-project': APPWRITE_PROJECT_ID,
@@ -94,7 +95,7 @@ export async function POST(req: NextRequest) {
     if (contentRange) headers['content-range'] = contentRange;
     if (appwriteId) headers['x-appwrite-id'] = appwriteId;
 
-    // Self-hosted Coolify server has a 24h timeout; allow up to 30m per 7 MB chunk for slow mobile links
+    // Self-hosted Coolify server has a 24h timeout; allow up to 30m per 20 MB chunk for slow mobile links
     const appwriteRes = await fetch(
       `${APPWRITE_ENDPOINT}/storage/buckets/${encodeURIComponent(bucketId)}/files`,
       {

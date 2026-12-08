@@ -58,7 +58,7 @@ export function NotificationScheduler() {
               `You're officially part of the most vibrant creator community on the planet! ✨ ` +
               `**Start by creating your first post** — let the world hear your voice. ` +
               `Then share your unique **referral link** with friends and family. ` +
-              `Every person you invite earns you **ViMore Gold**, and they get a head-start too! ` +
+              `Every person you invite earns you **ViMore Stars**, and they get a head-start too! ` +
               `The more you share, the more you gain. Your journey starts right here. 🚀`,
             avatar: VIMORE_AVATAR,
             actionLabel: "Explore Star Network",
@@ -85,13 +85,13 @@ export function NotificationScheduler() {
           type: "SYSTEM",
           title: "💎 Power Up Your ViMore Experience!",
           content:
-            `Don't just scroll — **dominate the feed**! With **ViMore Gold & Credits** you can ` +
+            `Don't just scroll — **dominate the feed**! With **ViMore Credits** you can ` +
             `unlock exclusive creator content, send gifts to the voices you love, ` +
             `get your **Verified Badge**, tip posts, and access premium features others can't. ` +
-            `Every coin you hold is power in the ViMore universe. ` +
+            `Every Credit you hold is power in the ViMore universe. ` +
             `Top up today and watch your influence grow! 🔥`,
           avatar: VIMORE_AVATAR,
-          actionLabel: "Buy ViMore Currency",
+          actionLabel: "Buy ViMore Credits",
           actionHref: "/currency",
           recipientId: userId,
         });

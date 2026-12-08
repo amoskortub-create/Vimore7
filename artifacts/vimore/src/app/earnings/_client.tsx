@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   History,
   Building2,
-  Smartphone,
   X,
   Loader2,
   CircleDashed,
@@ -119,7 +118,7 @@ export default function EarningsPage() {
     }
   };
 
-  const [payoutMethod, setPayoutMethod] = useState<"ORANGE" | "MTN" | null>(null);
+  const [payoutMethod, setPayoutMethod] = useState<"MTN">("MTN");
   const [accountName, setAccountName] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const [amount, setAmount] = useState("");
@@ -142,7 +141,7 @@ export default function EarningsPage() {
     hasEnoughBalance;
 
   const resetPortal = () => {
-    setPayoutMethod(null);
+    setPayoutMethod("MTN");
     setAccountName("");
     setAccountNumber("");
     setAmount("");
@@ -152,7 +151,7 @@ export default function EarningsPage() {
     if (!canProceed || !payoutMethod) return;
     setIsSubmitting(true);
     triggerHaptic(50);
-    const methodLabel = payoutMethod === "ORANGE" ? "Orange Money" : "MTN MoMo";
+    const methodLabel = "MTN MoMo";
     try {
       await recordWithdrawal({
         amount: roundedCreditAmount,
@@ -509,60 +508,19 @@ export default function EarningsPage() {
                 {/* Payout method */}
                 <div className="space-y-2">
                   <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40 text-center">
-                    Choose Payout Network
+                    Payout Network
                   </p>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 gap-3">
                     <button
-                      onClick={() => {
-                        triggerHaptic(10);
-                        setPayoutMethod("ORANGE");
-                      }}
-                      className={cn(
-                        "h-24 rounded-2xl border-2 flex flex-col items-center justify-center gap-2 transition-all",
-                        payoutMethod === "ORANGE"
-                          ? "bg-orange-500 border-orange-400"
-                          : "bg-white/5 border-white/10 hover:border-white/20"
-                      )}
-                    >
-                      <Smartphone
-                        className={cn(
-                          "h-6 w-6",
-                          payoutMethod === "ORANGE" ? "text-white" : "text-white/40"
-                        )}
-                      />
-                      <span
-                        className={cn(
-                          "text-[10px] font-black uppercase tracking-widest",
-                          payoutMethod === "ORANGE" ? "text-white" : "text-white/40"
-                        )}
-                      >
-                        Orange Money
-                      </span>
-                    </button>
-                    <button
+                      type="button"
                       onClick={() => {
                         triggerHaptic(10);
                         setPayoutMethod("MTN");
                       }}
-                      className={cn(
-                        "h-24 rounded-2xl border-2 flex flex-col items-center justify-center gap-2 transition-all",
-                        payoutMethod === "MTN"
-                          ? "bg-yellow-400 border-yellow-300"
-                          : "bg-white/5 border-white/10 hover:border-white/20"
-                      )}
+                      className="h-20 rounded-2xl border-2 flex items-center justify-center gap-3 transition-all bg-yellow-400 border-yellow-300"
                     >
-                      <Building2
-                        className={cn(
-                          "h-6 w-6",
-                          payoutMethod === "MTN" ? "text-black" : "text-white/40"
-                        )}
-                      />
-                      <span
-                        className={cn(
-                          "text-[10px] font-black uppercase tracking-widest",
-                          payoutMethod === "MTN" ? "text-black" : "text-white/40"
-                        )}
-                      >
+                      <Building2 className="h-6 w-6 text-black" />
+                      <span className="text-xs font-black uppercase tracking-widest text-black">
                         MTN MoMo
                       </span>
                     </button>
@@ -584,10 +542,10 @@ export default function EarningsPage() {
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40">
-                      Mobile Money Number
+                      MTN MoMo Number
                     </Label>
                     <Input
-                      placeholder="07... / 08... / +231..."
+                      placeholder="088... / +231..."
                       className="h-12 bg-white/5 border-white/10 text-white font-bold focus-visible:ring-primary/40 placeholder:text-white/20 rounded-xl"
                       value={accountNumber}
                       onChange={(e) => setAccountNumber(e.target.value)}

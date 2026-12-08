@@ -1,198 +1,470 @@
-
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import { 
-  ArrowLeft, 
-  Coins, 
-  Gem, 
-  CheckCircle2, 
-  Copy, 
-  Upload, 
-  AlertTriangle, 
+import {
+  ArrowLeft,
+  Coins,
+  Gem,
+  CheckCircle2,
+  AlertTriangle,
   ShieldCheck,
   Zap,
-  Clock,
-  Trash2,
   X,
   Loader2,
   Sparkles,
   ChevronRight,
   Send,
   HelpCircle,
-  Timer
+  Smartphone,
+  RefreshCw,
+  XCircle,
+  Clock,
+  PhoneCall,
+  Upload,
+  Copy,
+  ImageIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { usePosts } from "@/context/PostContext";
-import { useNotifications } from "@/context/NotificationContext";
-import { useTranslation } from "@/context/LanguageContext";
 import { useToast } from "@/hooks/use-toast";
+import { authFetch } from "@/lib/auth-fetch";
+import { uploadViaClient } from "@/lib/upload";
+import { BUCKET, getFileUrl } from "@/lib/appwrite";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { BiometricGate } from "@/components/layout/biometric-gate";
-import { optimizeAndBufferImage } from "@/lib/upload";
+import {
+  VIMORE_MANUAL_PACKAGES,
+  VIMORE_CREDIT_PACKAGES,
+  MANUAL_PAYMENT_RECIPIENT,
+  computePackagePrice,
+  formatCurrencyAmount,
+  formatManualCurrencyAmount,
+  generateManualRefCode,
+  buildMtnMomoUssdDisplay,
+  buildMtnMomoUssdHref,
+  validateLiberiaMsisdn,
+  normalizeMsisdnInput,
+  type CreditPackage,
+  type PaymentCurrency,
+  type ManualNetwork,
+} from "@/lib/vimore-pricing";
 
-const CREDIT_PACKAGES = [
-  { id: "d1", d: 100, priceLD: 200, priceUSD: 1.00, label: "Gem Spike" },
-  { id: "d2", d: 500, priceLD: 1000, priceUSD: 5.00, label: "Vault Refill" },
-  { id: "d3", d: 1500, priceLD: 3000, priceUSD: 15.00, label: "VIP Crystalline", isVIP: true },
-];
+type CheckoutStage =
+  | "SELECT"
+  | "CONFIRM"
+  | "MANUAL_PAYMENT"
+  | "MANUAL_SUBMITTED"
+  | "PAYMENT_INPUT"
+  | "WAITING_PIN"
+  | "SUCCESS"
+  | "FAILED"
+  | "STILL_PENDING";
 
-type TabId = "credits" | "complete";
+const POLL_INTERVAL_MS = 5000;
+const MAX_ACTIVE_WAIT_MS = 90000;
 
-export default function CurrencyHub() {
-  const { currentUser, initiateTransaction, pendingTransaction, cancelTransaction, triggerHaptic, createPaymentRequest, submitTicket, isLoading } = usePosts();
-  const { addSignal } = useNotifications();
-  const { t } = useTranslation();
+export default function CurrencyHub({
+  usdToLrdRate = 200,
+  winEnabled = false,
+}: {
+  usdToLrdRate?: number;
+  winEnabled?: boolean;
+}) {
+  const { currentUser, triggerHaptic, applyCreditBalanceUpdate, submitTicket, isLoading } = usePosts();
   const { toast } = useToast();
   const router = useRouter();
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [activeTab, setActiveTab] = useState<TabId>(pendingTransaction ? "complete" : "credits");
-  const [currencyMode, setCurrencyMode] = useState<"USD" | "LD">("LD");
-  const [selectedPackage, setSelectedPackage] = useState<any | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
-  const [isGeneratingCode, setIsGeneratingCode] = useState(false);
-  const [uploadedScreenshot, setUploadedScreenshot] = useState<string | null>(null);
+  const [currencyMode, setCurrencyMode] = useState<"USD" | "LD">("USD");
+  const [selectedPackage, setSelectedPackage] = useState<CreditPackage | null>(null);
+  const [stage, setStage] = useState<CheckoutStage>("SELECT");
 
+  const [msisdnInput, setMsisdnInput] = useState("");
+  const [msisdnTouched, setMsisdnTouched] = useState(false);
+
+  const [activeExternalId, setActiveExternalId] = useState<string>("");
+  const [activeReferenceId, setActiveReferenceId] = useState<string>("");
+  const [retryAttempt, setRetryAttempt] = useState<number>(1);
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
+
+  const [successDetails, setSuccessDetails] = useState<{
+    creditsAdded: number;
+    newBalance: number;
+    amountPaid: number;
+    currency: PaymentCurrency;
+    externalID: string;
+  } | null>(null);
+  const [failureMessage, setFailureMessage] = useState<string>(
+    "Payment failed / timed out. No money was taken. Try again."
+  );
+
+  // Manual Payment state (Active when WIN_ENABLED=false)
+  const [manualRefCode, setManualRefCode] = useState<string>("");
+  const [manualNetwork, setManualNetwork] = useState<ManualNetwork>("MTN MoMo");
+  const [manualPhone, setManualPhone] = useState<string>("");
+  const [manualScreenshotId, setManualScreenshotId] = useState<string>("");
+  const [manualScreenshotPreview, setManualScreenshotPreview] = useState<string>("");
+  const [isUploadingReceipt, setIsUploadingReceipt] = useState<boolean>(false);
+  const [isSubmittingManual, setIsSubmittingManual] = useState<boolean>(false);
+  const receiptInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Support ticket state
   const [isTicketOpen, setIsTicketOpen] = useState(false);
   const [ticketSubject, setTicketSubject] = useState("");
   const [ticketCategory, setTicketCategory] = useState("Finance");
   const [ticketMessage, setTicketMessage] = useState("");
   const [isSubmittingTicket, setIsSubmittingTicket] = useState(false);
 
-  const EXPIRY_SECONDS = 30 * 60;
-  const [timeLeft, setTimeLeft] = useState(EXPIRY_SECONDS);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const clockTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const waitStartedAtRef = useRef<number>(0);
+  const isMountedRef = useRef<boolean>(true);
 
-  const stopTimer = useCallback(() => {
-    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (clockTimerRef.current) {
+      clearInterval(clockTimerRef.current);
+      clockTimerRef.current = null;
+    }
   }, []);
 
   useEffect(() => {
-    if (pendingTransaction) {
-      setTimeLeft(EXPIRY_SECONDS);
-      stopTimer();
-      timerRef.current = setInterval(() => {
-        setTimeLeft(prev => {
-          if (prev <= 1) {
-            stopTimer();
-            cancelTransaction();
-            toast({ variant: "destructive", title: "Session Expired", description: "Your payment session timed out. Please select a package and try again." });
-            setActiveTab("credits");
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-    } else {
-      stopTimer();
-      setTimeLeft(EXPIRY_SECONDS);
-    }
-    return stopTimer;
-  }, [pendingTransaction?.$id]);
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      stopPolling();
+    };
+  }, [stopPolling]);
 
-  const formatTime = (s: number) => {
-    const m = Math.floor(s / 60).toString().padStart(2, '0');
-    const sec = (s % 60).toString().padStart(2, '0');
-    return `${m}:${sec}`;
+  useEffect(() => {
+    if (currentUser?.phone && !manualPhone) {
+      setManualPhone(String(currentUser.phone));
+    }
+  }, [currentUser?.phone, manualPhone]);
+
+  const apiCurrency: PaymentCurrency = currencyMode === "USD" ? "USD" : "LRD";
+  const msisdnValidation = validateLiberiaMsisdn(msisdnInput);
+
+  const currentBalance = Number(currentUser?.creditBalance ?? currentUser?.diamondBalance ?? 0);
+
+  const handleCurrencyToggle = (mode: "USD" | "LD") => {
+    triggerHaptic(5);
+    setCurrencyMode(mode);
   };
 
-  const timerColor = timeLeft <= 300 ? 'red' : timeLeft <= 600 ? 'amber' : 'emerald';
+  const handlePackageSelect = (pkg: CreditPackage) => {
+    triggerHaptic(15);
+    setSelectedPackage(pkg);
+    setRetryAttempt(1);
+    setActiveExternalId("");
+    setSuccessDetails(null);
+    if (!winEnabled) {
+      setManualRefCode(generateManualRefCode());
+      setManualNetwork("MTN MoMo");
+      setManualScreenshotId("");
+      setManualScreenshotPreview("");
+    }
+    setStage("CONFIRM");
+  };
+
+  const handleProceedToPaymentInput = () => {
+    if (!selectedPackage) return;
+    triggerHaptic(15);
+    // WIN - DISABLED UNTIL APPROVED - Set WIN_ENABLED=true to enable
+    setStage(winEnabled ? "PAYMENT_INPUT" : "MANUAL_PAYMENT");
+  };
+
+  const handleReceiptFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast({
+        variant: "destructive",
+        title: "Invalid File",
+        description: "Please upload a screenshot image (PNG, JPG, or WebP).",
+      });
+      return;
+    }
+
+    setIsUploadingReceipt(true);
+    try {
+      const fileId = await uploadViaClient(file, BUCKET.PAYMENT_SCREENSHOTS);
+      if (!isMountedRef.current) return;
+      setManualScreenshotId(fileId);
+      setManualScreenshotPreview(getFileUrl(BUCKET.PAYMENT_SCREENSHOTS, fileId));
+      triggerHaptic(20);
+      toast({
+        title: "Receipt Attached",
+        description: "Screenshot uploaded. Tap SUBMIT FOR REVIEW to complete.",
+      });
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Upload Failed",
+        description: err?.message || "Could not upload screenshot. Please try again.",
+      });
+    } finally {
+      if (isMountedRef.current) setIsUploadingReceipt(false);
+    }
+  };
+
+  const submitManualPayment = async () => {
+    if (!selectedPackage || isSubmittingManual) return;
+    if (!manualScreenshotId) {
+      toast({
+        variant: "destructive",
+        title: "Screenshot Required",
+        description: "Please attach your MTN MoMo confirmation screenshot first.",
+      });
+      return;
+    }
+
+    setIsSubmittingManual(true);
+    triggerHaptic(25);
+    try {
+      const res = await authFetch("/api/payment/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          packageId: selectedPackage.id,
+          currency: currencyMode,
+          network: manualNetwork,
+          refCode: manualRefCode,
+          screenshotId: manualScreenshotId,
+          phone: manualPhone.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || "Could not submit payment for review.");
+      }
+      if (!isMountedRef.current) return;
+      setStage("MANUAL_SUBMITTED");
+      triggerHaptic(35);
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Submission Failed",
+        description: err?.message || "Please try again.",
+      });
+    } finally {
+      if (isMountedRef.current) setIsSubmittingManual(false);
+    }
+  };
+
+  const checkStatusOnce = useCallback(
+    async (externalID: string, referenceID?: string, manualCheck = false) => {
+      if ((!externalID && !referenceID) || !isMountedRef.current) return;
+      if (manualCheck) setIsCheckingStatus(true);
+      try {
+        const params = new URLSearchParams();
+        if (externalID) params.set("externalID", externalID);
+        if (referenceID) params.set("referenceId", referenceID);
+        params.set("ts", String(Date.now()));
+
+        const res = await authFetch(`/api/vimore/pay/status?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const data = await res.json().catch(() => null);
+        if (!data || !isMountedRef.current) return;
+
+        if (data.status === "SUCCESS") {
+          stopPolling();
+          const newBal = Number(data.newBalance ?? currentBalance + (data.creditsAdded || selectedPackage?.credits || 0));
+          applyCreditBalanceUpdate(newBal);
+          setSuccessDetails({
+            creditsAdded: Number(data.creditsAdded || data.credits || selectedPackage?.credits || 0),
+            newBalance: newBal,
+            amountPaid: Number(data.amountPaid || 0),
+            currency: (data.currency === "LRD" ? "LRD" : "USD") as PaymentCurrency,
+            externalID: data.externalID || externalID,
+          });
+          setStage("SUCCESS");
+          triggerHaptic(40);
+          return;
+        }
+
+        if (data.status === "FAILED") {
+          stopPolling();
+          setFailureMessage(
+            data.error || "Payment failed / timed out. No money was taken. Try again."
+          );
+          setStage("FAILED");
+          triggerHaptic(80);
+          return;
+        }
+
+        if (manualCheck) {
+          toast({
+            title: "Still Waiting For PIN",
+            description: "Confirm the MTN MoMo prompt on your phone, then tap Check Status again.",
+          });
+        }
+      } catch {
+        if (manualCheck) {
+          toast({
+            variant: "destructive",
+            title: "Status Check Delayed",
+            description: "Could not reach payment server. Please tap Check Status again.",
+          });
+        }
+      } finally {
+        if (manualCheck && isMountedRef.current) {
+          setIsCheckingStatus(false);
+        }
+      }
+    },
+    [applyCreditBalanceUpdate, currentBalance, selectedPackage?.credits, stopPolling, toast, triggerHaptic]
+  );
+
+  const startPolling = useCallback(
+    (externalID: string, referenceID?: string) => {
+      stopPolling();
+      waitStartedAtRef.current = Date.now();
+      setElapsedSeconds(0);
+
+      clockTimerRef.current = setInterval(() => {
+        if (!isMountedRef.current) return;
+        const elapsed = Date.now() - waitStartedAtRef.current;
+        setElapsedSeconds(Math.min(90, Math.floor(elapsed / 1000)));
+        if (elapsed >= MAX_ACTIVE_WAIT_MS) {
+          stopPolling();
+          void checkStatusOnce(externalID, referenceID);
+          setStage((prev) => (prev === "WAITING_PIN" ? "STILL_PENDING" : prev));
+        }
+      }, 1000);
+
+      pollTimerRef.current = setInterval(() => {
+        void checkStatusOnce(externalID, referenceID);
+      }, POLL_INTERVAL_MS);
+    },
+    [checkStatusOnce, stopPolling]
+  );
+
+  const submitMomoPayment = async (opts?: { isRetry?: boolean }) => {
+    if (!selectedPackage) return;
+    setMsisdnTouched(true);
+    if (!msisdnValidation.valid) {
+      toast({
+        variant: "destructive",
+        title: "Invalid MTN MoMo Number",
+        description: msisdnValidation.error,
+      });
+      return;
+    }
+
+    const isRetry = Boolean(opts?.isRetry);
+    const nextAttempt = isRetry ? retryAttempt + 1 : 1;
+    if (isRetry) {
+      setRetryAttempt(nextAttempt);
+    }
+
+    triggerHaptic(25);
+    setStage("WAITING_PIN");
+    setElapsedSeconds(0);
+    waitStartedAtRef.current = Date.now();
+
+    try {
+      const res = await authFetch("/api/vimore/pay", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          packageId: selectedPackage.id,
+          currency: apiCurrency,
+          msisdn: msisdnValidation.normalized,
+          ...(isRetry && activeExternalId
+            ? { previousExternalId: activeExternalId, retryAttempt: nextAttempt }
+            : {}),
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!isMountedRef.current) return;
+
+      if (data.externalID) {
+        setActiveExternalId(data.externalID);
+      }
+      if (data.referenceId) {
+        setActiveReferenceId(data.referenceId);
+      }
+
+      if (res.ok && data.status === "SUCCESS") {
+        stopPolling();
+        const newBal = Number(data.newBalance ?? currentBalance + selectedPackage.credits);
+        applyCreditBalanceUpdate(newBal);
+        setSuccessDetails({
+          creditsAdded: Number(data.creditsAdded || selectedPackage.credits),
+          newBalance: newBal,
+          amountPaid: Number(data.amountPaid || computePackagePrice(selectedPackage, apiCurrency, usdToLrdRate)),
+          currency: apiCurrency,
+          externalID: data.externalID || "",
+        });
+        setStage("SUCCESS");
+        triggerHaptic(40);
+        return;
+      }
+
+      if (data.status === "PENDING" && data.externalID) {
+        startPolling(data.externalID, data.referenceId || "");
+        return;
+      }
+
+      stopPolling();
+      setFailureMessage(
+        data.error || "Payment failed / timed out. No money was taken. Try again."
+      );
+      setStage("FAILED");
+      triggerHaptic(80);
+    } catch {
+      if (!isMountedRef.current) return;
+      stopPolling();
+      setFailureMessage("Payment failed / timed out. No money was taken. Try again.");
+      setStage("FAILED");
+    }
+  };
+
+  const resetCheckout = () => {
+    stopPolling();
+    setSelectedPackage(null);
+    setStage("SELECT");
+    setActiveExternalId("");
+    setActiveReferenceId("");
+    setRetryAttempt(1);
+    setSuccessDetails(null);
+    setElapsedSeconds(0);
+    setIsCheckingStatus(false);
+    setManualRefCode("");
+    setManualScreenshotId("");
+    setManualScreenshotPreview("");
+  };
 
   const handleSubmitTicket = async () => {
     if (!ticketSubject.trim() || !ticketMessage.trim()) return;
     setIsSubmittingTicket(true);
     try {
-      await submitTicket({ subject: ticketSubject, message: ticketMessage, category: ticketCategory, priority: 'HIGH' });
+      await submitTicket({
+        subject: ticketSubject,
+        message: ticketMessage,
+        category: ticketCategory,
+        priority: "HIGH",
+      });
       toast({ title: "Ticket Submitted", description: "Our team will review your issue shortly." });
       setIsTicketOpen(false);
-      setTicketSubject(""); setTicketMessage(""); setTicketCategory("Finance");
+      setTicketSubject("");
+      setTicketMessage("");
+      setTicketCategory("Finance");
     } catch (e: any) {
       toast({ variant: "destructive", title: "Failed to Submit Ticket", description: e.message });
     } finally {
       setIsSubmittingTicket(false);
-    }
-  };
-
-  const handleCopy = (text: string, label: string) => {
-    triggerHaptic(5);
-    navigator.clipboard.writeText(text);
-    toast({ title: "Copied!", description: `${label} synced to clipboard.` });
-  };
-
-  const handlePackageSelect = (pkg: any, type: 'Gold' | 'Credits') => {
-    triggerHaptic(15);
-    setSelectedPackage({ ...pkg, type });
-  };
-
-  const handleProceedToPayment = async () => {
-    if (!selectedPackage) return;
-    triggerHaptic(20);
-    setIsGeneratingCode(true);
-    try {
-      const code = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const amount = currencyMode === 'LD' ? selectedPackage.priceLD : selectedPackage.priceUSD;
-      initiateTransaction({
-        packageId: selectedPackage.id,
-        packageName: selectedPackage.label,
-        amount: amount.toString(),
-        currency: currencyMode,
-        type: selectedPackage.type,
-        coinAmount: selectedPackage.gd || selectedPackage.d || 0,
-        code: `VBC-${code}`
-      });
-      setSelectedPackage(null);
-      setActiveTab("complete");
-    } catch (e: any) {
-      toast({ variant: "destructive", title: "Protocol Error", description: e.message });
-    } finally {
-      setIsGeneratingCode(false);
-    }
-  };
-
-  const handleScreenshotUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    triggerHaptic(10);
-    try {
-      const prepared = await optimizeAndBufferImage(file, { maxEdge: 1440, quality: 0.85 });
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.onerror = () => reject(new Error('Could not read screenshot'));
-        reader.readAsDataURL(prepared);
-      });
-      setUploadedScreenshot(dataUrl);
-    } catch (err: any) {
-      toast({ variant: "destructive", title: "Screenshot Error", description: err?.message || "Could not load the selected screenshot." });
-    } finally {
-      e.target.value = "";
-    }
-  };
-
-  const handleSubmitForReview = async () => {
-    if (!uploadedScreenshot) return;
-    setIsUploading(true);
-    triggerHaptic(50);
-    try {
-      await createPaymentRequest(uploadedScreenshot);
-      addSignal({
-        type: 'SYSTEM',
-        title: 'Review Node Active',
-        content: `Your receipt for **${pendingTransaction?.packageName}** is now in the review cluster. We will notify you upon approval.`
-      });
-      toast({ title: "Submission Received", description: "Review node materialized. Returning to feed..." });
-      cancelTransaction();
-      router.push("/");
-    } catch (e: any) {
-      toast({ variant: "destructive", title: "Handshake Failed", description: e.message });
-    } finally {
-      setIsUploading(false);
     }
   };
 
@@ -203,51 +475,73 @@ export default function CurrencyHub() {
           <div className="absolute inset-0 bg-amber-500/30 blur-2xl rounded-full" />
           <Coins className="relative h-12 w-12 text-amber-400 animate-pulse" />
         </div>
-        <p className="text-[10px] font-black uppercase tracking-[0.4em] text-white/40 animate-pulse">Syncing Wallet...</p>
+        <p className="text-[10px] font-black uppercase tracking-[0.4em] text-white/40 animate-pulse">
+          Syncing Wallet...
+        </p>
       </div>
     );
   }
 
-  const TABS: { id: TabId; label: string; color: string }[] = [
-    { id: "credits", label: "Buy Credits", color: "cyan" },
-    { id: "complete", label: "Complete", color: "emerald" },
-  ];
+  // WIN - DISABLED UNTIL APPROVED - Set WIN_ENABLED=true to enable
+  const activePackages = winEnabled ? VIMORE_CREDIT_PACKAGES : VIMORE_MANUAL_PACKAGES;
+  const activePrice = selectedPackage
+    ? computePackagePrice(selectedPackage, winEnabled ? apiCurrency : currencyMode, usdToLrdRate)
+    : 0;
+  const activePriceFormatted = selectedPackage
+    ? winEnabled
+      ? formatCurrencyAmount(activePrice, apiCurrency)
+      : formatManualCurrencyAmount(activePrice, currencyMode)
+    : "$0";
+
+  const mtnUssdHref = selectedPackage
+    ? buildMtnMomoUssdHref({ currency: currencyMode, amount: activePrice, refCode: manualRefCode })
+    : "tel:*156%23";
+  const mtnUssdDisplay = selectedPackage
+    ? buildMtnMomoUssdDisplay({ currency: currencyMode, amount: activePrice, refCode: manualRefCode })
+    : "";
 
   return (
     <BiometricGate title="Credit Hub">
       <div className="min-h-screen bg-[#F0F2F5] dark:bg-[#060608] transition-colors duration-300">
-
         {/* Header */}
-        <header className={cn(
-          "sticky top-0 z-50 bg-white/90 dark:bg-[#0D0D12]/90 backdrop-blur-xl border-b border-black/5 dark:border-white/5 h-16 px-4 flex items-center justify-between transition-all",
-          ""
-        )}>
+        <header className="sticky top-0 z-50 bg-white/90 dark:bg-[#0D0D12]/90 backdrop-blur-xl border-b border-black/5 dark:border-white/5 h-16 px-4 flex items-center justify-between transition-all">
           <div className="flex items-center gap-3">
             <Link href="/menu">
-              <Button variant="ghost" size="icon" className="rounded-full h-10 w-10 hover:bg-black/5 dark:hover:bg-white/5">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="rounded-full h-10 w-10 hover:bg-black/5 dark:hover:bg-white/5"
+              >
                 <ArrowLeft className="h-5 w-5" />
               </Button>
             </Link>
             <div>
-              <h1 className="text-base font-black italic uppercase tracking-tighter leading-none">Credit Hub</h1>
-              <p className="text-[9px] font-bold text-amber-500 uppercase tracking-widest">Financial Vault</p>
+              <h1 className="text-base font-black italic uppercase tracking-tighter leading-none">
+                Credit Hub
+              </h1>
+              <p className="text-[9px] font-bold text-amber-500 uppercase tracking-widest">
+                Financial Vault
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2 bg-black/5 dark:bg-white/5 rounded-2xl px-4 py-2">
               <Gem className="h-3.5 w-3.5 text-cyan-500" />
-              <span className="text-xs font-black tabular-nums">{(currentUser?.creditBalance ?? currentUser?.diamondBalance ?? 0).toFixed(2)}</span>
+              <span className="text-xs font-black tabular-nums">
+                {currentBalance.toFixed(2)}
+              </span>
               <span className="text-[9px] font-bold text-muted-foreground uppercase">C</span>
             </div>
             <Avatar className="h-9 w-9 border-2 border-primary/20 ring-2 ring-primary/10">
               <AvatarImage src={currentUser?.avatar} />
-              <AvatarFallback className="text-xs font-black">{(currentUser?.name || 'V')[0]}</AvatarFallback>
+              <AvatarFallback className="text-xs font-black">
+                {(currentUser?.name || "V")[0]}
+              </AvatarFallback>
             </Avatar>
           </div>
         </header>
 
         <main className="max-w-2xl mx-auto px-4 pb-32 space-y-6 pt-6">
-
           {/* Wallet Hero Card */}
           <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#1a0533] via-[#2d0a5c] to-[#0f1a3d] p-6 shadow-2xl">
             <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_rgba(168,85,247,0.3),_transparent_60%)]" />
@@ -256,8 +550,12 @@ export default function CurrencyHub() {
             <div className="relative z-10">
               <div className="flex items-center justify-between mb-6">
                 <div>
-                  <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40 mb-1">Your Vault</p>
-                  <h2 className="text-2xl font-black italic uppercase tracking-tighter text-white">ViMore Wallet</h2>
+                  <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40 mb-1">
+                    Your Vault
+                  </p>
+                  <h2 className="text-2xl font-black italic uppercase tracking-tighter text-white">
+                    ViMore Wallet
+                  </h2>
                 </div>
                 <div className="h-12 w-12 rounded-2xl bg-white/10 flex items-center justify-center border border-white/10">
                   <Sparkles className="h-6 w-6 text-white/80" />
@@ -267,393 +565,774 @@ export default function CurrencyHub() {
                 <div className="bg-white/10 backdrop-blur-sm rounded-2xl p-5 border border-white/10">
                   <div className="flex items-center gap-2 mb-3">
                     <div className="h-8 w-8 rounded-xl bg-cyan-500/20 flex items-center justify-center">
-                      <Gem className="h-4.5 w-4.5 text-cyan-400" />
+                      <Gem className="h-4 w-4 text-cyan-400" />
                     </div>
-                    <span className="text-[9px] font-black uppercase tracking-widest text-white/40">Credit Balance</span>
-                  </div>
-                  <p className="text-4xl font-black italic text-white tabular-nums">{(currentUser?.creditBalance ?? currentUser?.diamondBalance ?? 0).toFixed(2)}</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Tab Bar */}
-          <div className="flex gap-1.5 p-1.5 bg-white dark:bg-white/5 rounded-2xl border border-black/5 dark:border-white/5 shadow-sm">
-            {TABS.map((tab) => {
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={cn(
-                    "flex-1 relative py-3 px-2 rounded-xl text-[10px] font-black italic uppercase tracking-widest transition-all duration-200",
-                    isActive
-                      ? tab.color === "amber" ? "bg-amber-500 text-white shadow-lg shadow-amber-500/20"
-                        : tab.color === "cyan" ? "bg-cyan-600 text-white shadow-lg shadow-cyan-500/20"
-                        : "bg-emerald-600 text-white shadow-lg shadow-emerald-500/20"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  {tab.label}
-                  {tab.id === "complete" && pendingTransaction && (
-                    <span className="absolute -top-1 -right-1 h-3 w-3 bg-red-500 rounded-full animate-ping" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Currency Toggle */}
-          {activeTab !== "complete" && (
-            <div className="flex justify-center">
-              <div className="flex items-center gap-1 bg-white dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-full p-1 shadow-sm">
-                {(["USD", "LD"] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    onClick={() => { triggerHaptic(5); setCurrencyMode(mode); }}
-                    className={cn(
-                      "px-6 py-2 rounded-full text-[10px] font-black uppercase tracking-widest transition-all",
-                      currencyMode === mode
-                        ? "bg-primary text-white shadow-md"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    {mode === "USD" ? "USD ($)" : "LD (L$)"}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Credit packages */}
-          {activeTab === "credits" && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {CREDIT_PACKAGES.map((pkg) => (
-                <button
-                  key={pkg.id}
-                  onClick={() => handlePackageSelect(pkg, 'Credits')}
-                  className={cn(
-                    "group relative text-left p-5 rounded-[1.75rem] border-2 transition-all duration-300 overflow-hidden active:scale-[0.97]",
-                    pkg.isVIP
-                      ? "bg-gradient-to-br from-cyan-400 via-blue-500 to-indigo-600 border-cyan-300 shadow-2xl shadow-cyan-500/30"
-                      : "bg-white dark:bg-white/5 border-black/5 dark:border-white/10 hover:border-cyan-300 dark:hover:border-cyan-700 shadow-sm hover:shadow-lg"
-                  )}
-                >
-                  {pkg.isVIP && (
-                    <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_rgba(255,255,255,0.15),_transparent_60%)]" />
-                  )}
-                  <div className="relative z-10 space-y-4">
-                    <div className="flex items-start justify-between">
-                      <div className={cn("h-12 w-12 rounded-2xl flex items-center justify-center", pkg.isVIP ? "bg-white/20" : "bg-cyan-500/10")}>
-                        <Gem className={cn("h-6 w-6", pkg.isVIP ? "text-white" : "text-cyan-500")} />
-                      </div>
-                      {pkg.isVIP && <Badge className="bg-white/25 text-white text-[8px] font-black uppercase border-none px-2.5">VIP</Badge>}
-                    </div>
-                    <div>
-                      <p className={cn("text-3xl font-black italic tracking-tight leading-none", pkg.isVIP ? "text-white" : "text-foreground")}>
-                        {pkg.d.toLocaleString()} <span className="text-base">C</span>
-                      </p>
-                      <p className={cn("text-[10px] font-bold uppercase tracking-widest mt-1", pkg.isVIP ? "text-white/60" : "text-muted-foreground")}>{pkg.label}</p>
-                    </div>
-                    <div className={cn("flex items-center justify-between pt-3 border-t", pkg.isVIP ? "border-white/20" : "border-black/5 dark:border-white/5")}>
-                      <span className={cn("text-xl font-black", pkg.isVIP ? "text-white" : "")}>
-                        {currencyMode === 'USD' ? `$${pkg.priceUSD.toFixed(2)}` : `L$ ${pkg.priceLD.toLocaleString()}`}
-                      </span>
-                      <div className={cn("h-8 w-8 rounded-full flex items-center justify-center transition-transform group-hover:translate-x-1", pkg.isVIP ? "bg-white/20" : "bg-cyan-500/10")}>
-                        <ChevronRight className={cn("h-4 w-4", pkg.isVIP ? "text-white" : "text-cyan-500")} />
-                      </div>
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Complete Payment Tab */}
-          {activeTab === "complete" && (
-            !pendingTransaction ? (
-              <div className="py-20 flex flex-col items-center gap-6 bg-white dark:bg-white/5 rounded-[2.5rem] border border-dashed border-black/10 dark:border-white/10">
-                <div className="h-20 w-20 bg-primary/5 rounded-full flex items-center justify-center border-2 border-dashed border-primary/20">
-                  <ShieldCheck className="h-10 w-10 text-primary/30" />
-                </div>
-                <div className="text-center space-y-2">
-                  <h3 className="text-2xl font-black italic uppercase tracking-tighter">No Active Pulses</h3>
-                  <p className="text-muted-foreground text-sm font-medium max-w-xs mx-auto">No unfinished payments. Select a package to begin.</p>
-                </div>
-                <Button variant="outline" className="rounded-full border-primary text-primary font-black uppercase text-[10px] tracking-widest h-11 px-8" onClick={() => setActiveTab("credits")}>Browse Packages</Button>
-              </div>
-            ) : (
-              <div className="space-y-6 animate-in zoom-in-95 duration-500">
-                {/* Active payment card */}
-                <div className={cn(
-                  "border rounded-[2.5rem] p-6 space-y-5 transition-colors duration-500",
-                  timerColor === 'red'
-                    ? "bg-gradient-to-br from-red-500/10 to-rose-500/5 border-red-500/30"
-                    : timerColor === 'amber'
-                    ? "bg-gradient-to-br from-amber-500/10 to-orange-500/5 border-amber-500/30"
-                    : "bg-gradient-to-br from-emerald-500/10 to-teal-500/5 border-emerald-500/20"
-                )}>
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-4 min-w-0">
-                      <div className={cn(
-                        "h-14 w-14 rounded-2xl flex items-center justify-center shadow-lg shrink-0",
-                        timerColor === 'red' ? "bg-red-500 shadow-red-500/20"
-                          : timerColor === 'amber' ? "bg-amber-500 shadow-amber-500/20"
-                          : "bg-emerald-500 shadow-emerald-500/20"
-                      )}>
-                        <CheckCircle2 className="h-7 w-7 text-white" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className={cn(
-                          "text-xs font-black uppercase tracking-[0.2em]",
-                          timerColor === 'red' ? "text-red-500/60" : timerColor === 'amber' ? "text-amber-500/60" : "text-emerald-600/60"
-                        )}>Session Active</p>
-                        <h3 className={cn(
-                          "text-xl font-black italic uppercase tracking-tighter",
-                          timerColor === 'red' ? "text-red-500" : timerColor === 'amber' ? "text-amber-500" : "text-emerald-600 dark:text-emerald-400"
-                        )}>Awaiting Payment</h3>
-                        <p className="text-xs font-bold text-muted-foreground truncate">{pendingTransaction.packageName}</p>
-                      </div>
-                    </div>
-
-                    {/* Countdown timer */}
-                    <div className={cn(
-                      "flex flex-col items-center justify-center rounded-2xl px-4 py-3 shrink-0 border",
-                      timerColor === 'red'
-                        ? "bg-red-500/10 border-red-500/30"
-                        : timerColor === 'amber'
-                        ? "bg-amber-500/10 border-amber-500/30"
-                        : "bg-emerald-500/10 border-emerald-500/20"
-                    )}>
-                      <Timer className={cn(
-                        "h-3.5 w-3.5 mb-1",
-                        timerColor === 'red' ? "text-red-500" : timerColor === 'amber' ? "text-amber-500" : "text-emerald-600 dark:text-emerald-400"
-                      )} />
-                      <p className={cn(
-                        "text-xl font-black font-mono tabular-nums leading-none",
-                        timerColor === 'red' ? "text-red-500 animate-pulse" : timerColor === 'amber' ? "text-amber-500" : "text-emerald-600 dark:text-emerald-400"
-                      )}>{formatTime(timeLeft)}</p>
-                      <p className={cn(
-                        "text-[8px] font-black uppercase tracking-widest mt-0.5",
-                        timerColor === 'red' ? "text-red-500/60" : timerColor === 'amber' ? "text-amber-500/60" : "text-emerald-600/50"
-                      )}>
-                        {timerColor === 'red' ? "Expiring!" : timerColor === 'amber' ? "Hurry up" : "Remaining"}
-                      </p>
-                    </div>
-                  </div>
-
-                  {timerColor !== 'emerald' && (
-                    <div className={cn(
-                      "flex items-center gap-2 rounded-2xl px-4 py-2.5",
-                      timerColor === 'red' ? "bg-red-500/10" : "bg-amber-500/10"
-                    )}>
-                      <AlertTriangle className={cn("h-3.5 w-3.5 shrink-0", timerColor === 'red' ? "text-red-500" : "text-amber-500")} />
-                      <p className={cn("text-[10px] font-bold leading-relaxed", timerColor === 'red' ? "text-red-500/80" : "text-amber-600/80 dark:text-amber-400/80")}>
-                        {timerColor === 'red'
-                          ? "Less than 5 minutes left! Complete your payment now or this session will expire."
-                          : "Less than 10 minutes left. Please complete your payment soon."}
-                      </p>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="bg-white/60 dark:bg-white/5 rounded-2xl p-4 border border-white/20 dark:border-white/5">
-                      <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">Amount Due</p>
-                      <p className="text-xl font-black">{pendingTransaction.currency === 'USD' ? '$' : 'L$'} {pendingTransaction.amount}</p>
-                    </div>
-                    <button
-                      onClick={() => handleCopy(pendingTransaction.code, "Code")}
-                      className="bg-white/60 dark:bg-white/5 rounded-2xl p-4 border border-white/20 dark:border-white/5 text-left hover:border-primary/30 transition-colors group"
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">Ref Code</p>
-                        <Copy className="h-3 w-3 text-muted-foreground group-hover:text-primary transition-colors" />
-                      </div>
-                      <p className="text-lg font-black tracking-widest font-mono text-primary">{pendingTransaction.code}</p>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Payment destination */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <div className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
-                      <h3 className="text-sm font-black italic uppercase tracking-widest">Complete Your Payment</h3>
-                    </div>
-                    <span className={cn(
-                      "text-[9px] font-black uppercase tracking-widest px-3 py-1 rounded-full border",
-                      pendingTransaction.currency === 'USD'
-                        ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
-                        : "bg-primary/10 border-primary/30 text-primary"
-                    )}>
-                      {pendingTransaction.currency === 'USD' ? '$ USD' : 'L$ LD'}
+                    <span className="text-[9px] font-black uppercase tracking-widest text-white/40">
+                      Credit Balance
                     </span>
                   </div>
-                  <p className="text-[11px] text-muted-foreground font-medium leading-relaxed">
-                    Tap the button for your preferred network below. Your phone dialer will open with the payment code pre-filled — just press <span className="font-black text-foreground">Send/Call</span> to transfer the money to <span className="font-black text-foreground">Amos Kortu</span>. After the transfer, screenshot the confirmation message and upload it here.
+                  <p className="text-4xl font-black italic text-white tabular-nums">
+                    {currentBalance.toFixed(2)}
                   </p>
+                </div>
+              </div>
+            </div>
+          </div>
 
-                  {/* MTN MoMo — shows ONLY the button matching the selected currency */}
-                  <div className="bg-yellow-500/8 border border-yellow-500/20 rounded-2xl p-4 space-y-3">
-                    <div className="flex items-center gap-3">
-                      <div className="h-9 w-9 rounded-xl bg-yellow-500 flex items-center justify-center shrink-0 shadow-md shadow-yellow-500/20">
-                        <span className="text-white font-black text-xs">MM</span>
-                      </div>
-                      <div>
-                        <p className="text-[9px] font-black text-yellow-600 dark:text-yellow-400 uppercase tracking-widest">MTN MoMo</p>
-                        <p className="font-black text-sm">Amos Kortu</p>
-                      </div>
-                    </div>
-                    {pendingTransaction.currency === 'USD' ? (
-                      <a
-                        href={`tel:*156*1*1*1*0889322188*2*${pendingTransaction.amount}*${pendingTransaction.amount}%23`}
-                        onClick={() => triggerHaptic(20)}
-                        className="flex items-center justify-between w-full bg-yellow-500/15 hover:bg-yellow-500/25 active:scale-95 rounded-xl px-4 py-3 transition-all"
+          {/* Step 1: Package Selection */}
+          {stage === "SELECT" && (
+            <>
+              {/* Currency Toggle — USD purple when active, LD white when unselected */}
+              <div className="flex flex-col items-center gap-2">
+                <div className="flex items-center gap-1 bg-white dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-full p-1 shadow-sm">
+                  {(["USD", "LD"] as const).map((mode) => {
+                    const isActive = currencyMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => handleCurrencyToggle(mode)}
+                        className={cn(
+                          "px-6 py-2 rounded-full text-[10px] font-black uppercase tracking-widest transition-all",
+                          isActive
+                            ? "bg-primary text-white shadow-md"
+                            : "bg-white dark:bg-transparent text-muted-foreground hover:text-foreground"
+                        )}
                       >
-                        <div>
-                          <span className="text-[9px] font-black text-yellow-600 dark:text-yellow-400 uppercase tracking-widest block">USD — Tap to Dial</span>
-                          <span className="text-lg font-black text-yellow-600 dark:text-yellow-400">$ {pendingTransaction.amount}</span>
+                        {mode === "USD" ? "USD ($)" : "LD (L$)"}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                  {winEnabled
+                    ? `Instant MTN MoMo Checkout · $1 USD = L$${usdToLrdRate.toLocaleString()}`
+                    : `MTN MoMo · $1 USD = L$${usdToLrdRate.toLocaleString()}`}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {activePackages.map((pkg) => {
+                  const price = computePackagePrice(
+                    pkg,
+                    winEnabled ? apiCurrency : currencyMode,
+                    usdToLrdRate
+                  );
+                  const priceText = winEnabled
+                    ? formatCurrencyAmount(price, apiCurrency)
+                    : formatManualCurrencyAmount(price, currencyMode);
+                  return (
+                    <button
+                      key={pkg.id}
+                      type="button"
+                      onClick={() => handlePackageSelect(pkg)}
+                      className={cn(
+                        "group relative text-left p-5 rounded-[1.75rem] border-2 transition-all duration-300 overflow-hidden active:scale-[0.97]",
+                        pkg.isVIP
+                          ? "bg-gradient-to-br from-cyan-400 via-blue-500 to-indigo-600 border-cyan-300 shadow-2xl shadow-cyan-500/30 sm:col-span-2"
+                          : "bg-white dark:bg-white/5 border-black/5 dark:border-white/10 hover:border-cyan-300 dark:hover:border-cyan-700 shadow-sm hover:shadow-lg"
+                      )}
+                    >
+                      {pkg.isVIP && (
+                        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_rgba(255,255,255,0.15),_transparent_60%)]" />
+                      )}
+                      <div className="relative z-10 space-y-4">
+                        <div className="flex items-start justify-between">
+                          <div
+                            className={cn(
+                              "h-12 w-12 rounded-2xl flex items-center justify-center",
+                              pkg.isVIP ? "bg-white/20" : "bg-cyan-500/10"
+                            )}
+                          >
+                            <Gem
+                              className={cn(
+                                "h-6 w-6",
+                                pkg.isVIP ? "text-white" : "text-cyan-500"
+                              )}
+                            />
+                          </div>
+                          {pkg.isVIP && (
+                            <Badge className="bg-white/25 text-white text-[8px] font-black uppercase border-none px-2.5">
+                              VIP
+                            </Badge>
+                          )}
                         </div>
-                        <span className="text-yellow-600 dark:text-yellow-400 text-xl">📞</span>
-                      </a>
-                    ) : (
-                      <a
-                        href={`tel:*156*1*1*1*0889322188*1*${pendingTransaction.amount}*${pendingTransaction.amount}%23`}
-                        onClick={() => triggerHaptic(20)}
-                        className="flex items-center justify-between w-full bg-yellow-500/15 hover:bg-yellow-500/25 active:scale-95 rounded-xl px-4 py-3 transition-all"
-                      >
                         <div>
-                          <span className="text-[9px] font-black text-yellow-600 dark:text-yellow-400 uppercase tracking-widest block">LD — Tap to Dial</span>
-                          <span className="text-lg font-black text-yellow-600 dark:text-yellow-400">L$ {pendingTransaction.amount}</span>
+                          <p
+                            className={cn(
+                              "text-3xl font-black italic tracking-tight leading-none",
+                              pkg.isVIP ? "text-white" : "text-foreground"
+                            )}
+                          >
+                            {pkg.credits.toLocaleString()}{" "}
+                            <span className="text-base">C</span>
+                          </p>
+                          <p
+                            className={cn(
+                              "text-[10px] font-bold uppercase tracking-widest mt-1",
+                              pkg.isVIP ? "text-white/75" : "text-muted-foreground"
+                            )}
+                          >
+                            {pkg.label}
+                          </p>
                         </div>
-                        <span className="text-yellow-600 dark:text-yellow-400 text-xl">📞</span>
-                      </a>
-                    )}
+                        <div
+                          className={cn(
+                            "flex items-center justify-between pt-3 border-t",
+                            pkg.isVIP
+                              ? "border-white/20"
+                              : "border-black/5 dark:border-white/5"
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "text-xl font-black",
+                              pkg.isVIP ? "text-white" : ""
+                            )}
+                          >
+                            {priceText}
+                          </span>
+                          <div
+                            className={cn(
+                              "h-8 w-8 rounded-full flex items-center justify-center transition-transform group-hover:translate-x-1",
+                              pkg.isVIP ? "bg-white/20" : "bg-cyan-500/10"
+                            )}
+                          >
+                            <ChevronRight
+                              className={cn(
+                                "h-4 w-4",
+                                pkg.isVIP ? "text-white" : "text-cyan-500"
+                              )}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {/* LIVE MANUAL PAYMENT SCREEN (Active when WIN_ENABLED=false) */}
+          {!winEnabled && stage === "MANUAL_PAYMENT" && selectedPackage && (
+            <div className="bg-white dark:bg-[#0D0D12] border border-black/5 dark:border-white/10 rounded-[2rem] p-6 space-y-6 shadow-xl animate-in fade-in duration-200">
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setStage("CONFIRM")}
+                  className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-widest text-muted-foreground hover:text-foreground"
+                >
+                  <ArrowLeft className="h-4 w-4" /> Back
+                </button>
+                <div className="flex items-center gap-1 bg-black/5 dark:bg-white/5 rounded-full p-1">
+                  {(["USD", "LD"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => handleCurrencyToggle(mode)}
+                      className={cn(
+                        "px-3.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest transition-all",
+                        currencyMode === mode
+                          ? "bg-primary text-white shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      {mode === "USD" ? "USD ($)" : "LD (L$)"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Amount Due & Ref Code */}
+              <div className="bg-gradient-to-br from-primary/15 via-cyan-500/10 to-amber-500/10 border border-primary/20 rounded-2xl p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div>
+                    <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                      Amount Due
+                    </p>
+                    <p className="text-3xl font-black italic text-foreground tabular-nums">
+                      {activePriceFormatted}
+                    </p>
+                    <p className="text-[11px] font-bold text-muted-foreground mt-0.5">
+                      {selectedPackage.credits.toLocaleString()} C · {selectedPackage.label}
+                    </p>
                   </div>
-
-                  {/* Orange Money — shows ONLY the button matching the selected currency */}
-                  <div className="bg-orange-500/8 border border-orange-500/20 rounded-2xl p-4 space-y-3">
-                    <div className="flex items-center gap-3">
-                      <div className="h-9 w-9 rounded-xl bg-orange-500 flex items-center justify-center shrink-0 shadow-md shadow-orange-500/20">
-                        <span className="text-white font-black text-xs">OM</span>
-                      </div>
-                      <div>
-                        <p className="text-[9px] font-black text-orange-500 uppercase tracking-widest">Orange Money</p>
-                        <p className="font-black text-sm">Amos Kortu</p>
-                      </div>
+                  <div className="text-right">
+                    <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                      Ref Code
+                    </p>
+                    <div className="flex items-center justify-end gap-1.5 mt-1">
+                      <span className="font-mono font-black text-sm px-2.5 py-1 rounded-lg bg-black/10 dark:bg-white/10 tracking-wider">
+                        {manualRefCode}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(manualRefCode);
+                          toast({ title: "Copied", description: `${manualRefCode} copied.` });
+                        }}
+                        className="h-7 w-7 rounded-lg bg-black/5 dark:bg-white/10 flex items-center justify-center hover:bg-primary/20"
+                        aria-label="Copy Reference Code"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                    {pendingTransaction.currency === 'USD' ? (
-                      <a
-                        href={`tel:*144*1*1*1*0778451835*${pendingTransaction.amount}%23`}
-                        onClick={() => triggerHaptic(20)}
-                        className="flex items-center justify-between w-full bg-orange-500/15 hover:bg-orange-500/25 active:scale-95 rounded-xl px-4 py-3 transition-all"
-                      >
-                        <div>
-                          <span className="text-[9px] font-black text-orange-500 uppercase tracking-widest block">USD — Tap to Dial</span>
-                          <span className="text-lg font-black text-orange-500">$ {pendingTransaction.amount}</span>
-                        </div>
-                        <span className="text-orange-500 text-xl">📞</span>
-                      </a>
-                    ) : (
-                      <a
-                        href={`tel:*144*2*1*1*0778451835*${pendingTransaction.amount}%23`}
-                        onClick={() => triggerHaptic(20)}
-                        className="flex items-center justify-between w-full bg-orange-500/15 hover:bg-orange-500/25 active:scale-95 rounded-xl px-4 py-3 transition-all"
-                      >
-                        <div>
-                          <span className="text-[9px] font-black text-orange-500 uppercase tracking-widest block">LD — Tap to Dial</span>
-                          <span className="text-lg font-black text-orange-500">L$ {pendingTransaction.amount}</span>
-                        </div>
-                        <span className="text-orange-500 text-xl">📞</span>
-                      </a>
-                    )}
                   </div>
+                </div>
 
-                  <div className="bg-blue-500/5 border border-blue-500/15 rounded-2xl p-4 flex gap-3">
-                    <CheckCircle2 className="h-4 w-4 text-blue-500 shrink-0 mt-0.5" />
-                    <p className="text-[11px] font-bold text-blue-600/80 dark:text-blue-400/80 leading-relaxed">
-                      After sending, screenshot the Orange Money or MTN MoMo confirmation message and upload it below for verification.
+                <div className="pt-3 border-t border-black/10 dark:border-white/10 space-y-1">
+                  <h3 className="text-sm font-black italic uppercase tracking-tight">
+                    Complete Your Payment
+                  </h3>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Tap the MTN MoMo button below. Your phone dialer will open - just press Send/Call to transfer the money to{" "}
+                    <span className="font-black text-foreground">{MANUAL_PAYMENT_RECIPIENT.name}</span> ({MANUAL_PAYMENT_RECIPIENT.displayNumbers}).
+                  </p>
+                </div>
+              </div>
+
+              {/* MTN MoMo USSD Tap-to-Dial Button */}
+              <div className="space-y-3">
+                <a
+                  href={mtnUssdHref}
+                  onClick={() => {
+                    triggerHaptic(20);
+                    setManualNetwork("MTN MoMo");
+                  }}
+                  className="flex items-center justify-between gap-3 w-full p-4 rounded-2xl border-2 transition-all active:scale-[0.98] shadow-md bg-yellow-500 border-yellow-300 text-black shadow-yellow-500/25 hover:bg-yellow-400"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-11 w-11 rounded-xl bg-black/15 flex items-center justify-center shrink-0">
+                      <PhoneCall className="h-5 w-5 text-black" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-black uppercase tracking-tight leading-snug">
+                        MTN MOMO - {MANUAL_PAYMENT_RECIPIENT.name} - {currencyMode} TAP TO DIAL {activePriceFormatted}
+                      </p>
+                      <p className="text-[10px] font-mono font-bold text-black/75 truncate mt-0.5">
+                        {mtnUssdDisplay}
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-5 w-5 shrink-0" />
+                </a>
+
+                <p className="text-xs font-semibold text-muted-foreground leading-relaxed pt-1">
+                  After sending, screenshot the MTN MoMo confirmation message and upload it below for verification.
+                </p>
+              </div>
+
+              {/* Network Indicator & Sender Phone */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                    Payment Network
+                  </label>
+                  <div className="h-10 px-3.5 rounded-xl bg-yellow-500/20 text-yellow-600 dark:text-yellow-400 border border-yellow-500/40 flex items-center justify-center text-[11px] font-black uppercase tracking-wider">
+                    MTN MoMo
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="manual-sender-phone"
+                    className="text-[10px] font-black uppercase tracking-widest text-muted-foreground"
+                  >
+                    Your Phone Number (Optional)
+                  </label>
+                  <input
+                    id="manual-sender-phone"
+                    type="tel"
+                    inputMode="tel"
+                    value={manualPhone}
+                    onChange={(e) => setManualPhone(e.target.value.slice(0, 20))}
+                    placeholder="0889322188 / +231..."
+                    className="w-full h-10 px-3.5 rounded-xl bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  />
+                </div>
+              </div>
+
+              {/* Attach Receipt Screenshot */}
+              <div className="space-y-3">
+                <input
+                  ref={receiptInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleReceiptFileChange}
+                  className="hidden"
+                />
+
+                {!manualScreenshotPreview ? (
+                  <button
+                    type="button"
+                    disabled={isUploadingReceipt}
+                    onClick={() => receiptInputRef.current?.click()}
+                    className="w-full py-8 px-4 rounded-2xl border-2 border-dashed border-primary/40 bg-primary/5 hover:bg-primary/10 transition-all flex flex-col items-center justify-center gap-2.5 text-center"
+                  >
+                    {isUploadingReceipt ? (
+                      <>
+                        <Loader2 className="h-8 w-8 text-primary animate-spin" />
+                        <span className="text-xs font-black uppercase tracking-widest text-primary">
+                          Uploading Screenshot...
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <div className="h-12 w-12 rounded-2xl bg-primary/15 flex items-center justify-center">
+                          <Upload className="h-6 w-6 text-primary" />
+                        </div>
+                        <span className="text-xs font-black uppercase tracking-widest text-foreground">
+                          ATTACH RECEIPT - TAP TO UPLOAD SCREENSHOT
+                        </span>
+                        <span className="text-[10px] text-muted-foreground font-semibold">
+                          PNG, JPG or WebP confirmation SMS screenshot
+                        </span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <div className="relative rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                        <ImageIcon className="h-3.5 w-3.5" /> Receipt Screenshot Attached
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => receiptInputRef.current?.click()}
+                        className="text-[10px] font-black uppercase text-primary hover:underline"
+                      >
+                        Change Image
+                      </button>
+                    </div>
+                    <div className="relative w-full max-h-64 overflow-hidden rounded-xl bg-black/20 flex items-center justify-center">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={manualScreenshotPreview}
+                        alt="Payment confirmation receipt"
+                        className="max-h-64 w-auto object-contain rounded-xl"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <Button
+                type="button"
+                disabled={!manualScreenshotId || isUploadingReceipt || isSubmittingManual}
+                onClick={submitManualPayment}
+                className="w-full h-14 rounded-2xl font-black italic uppercase tracking-wider text-sm sm:text-base bg-primary text-white shadow-xl shadow-primary/25 transition-all disabled:opacity-40"
+              >
+                {isSubmittingManual ? (
+                  <span className="flex items-center gap-2">
+                    <Loader2 className="h-5 w-5 animate-spin" /> SUBMITTING...
+                  </span>
+                ) : (
+                  "SUBMIT FOR REVIEW"
+                )}
+              </Button>
+            </div>
+          )}
+
+          {/* MANUAL PAYMENT SUBMITTED FOR REVIEW */}
+          {!winEnabled && stage === "MANUAL_SUBMITTED" && selectedPackage && (
+            <div className="bg-white dark:bg-[#0D0D12] border border-amber-500/30 rounded-[2rem] p-8 text-center space-y-6 shadow-xl animate-in zoom-in-95 duration-300">
+              <div className="mx-auto h-20 w-20 rounded-3xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
+                <Clock className="h-10 w-10 text-amber-500" />
+              </div>
+
+              <div className="space-y-2">
+                <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 uppercase text-[10px] font-black tracking-widest">
+                  Pending Verification
+                </Badge>
+                <h3 className="text-2xl font-black italic uppercase tracking-tight">
+                  Submitted For Review
+                </h3>
+                <p className="text-sm font-medium text-muted-foreground max-w-sm mx-auto leading-relaxed">
+                  Review may take some time. Go back to the home feed - you&apos;ll receive a notification when approved.
+                </p>
+              </div>
+
+              <div className="bg-black/5 dark:bg-white/5 rounded-2xl p-4 max-w-sm mx-auto text-left space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground font-bold uppercase text-[10px]">Ref Code</span>
+                  <span className="font-mono font-black">{manualRefCode}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground font-bold uppercase text-[10px]">Package</span>
+                  <span className="font-black">{selectedPackage.credits.toLocaleString()} C</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground font-bold uppercase text-[10px]">Amount</span>
+                  <span className="font-black">{activePriceFormatted}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground font-bold uppercase text-[10px]">Network</span>
+                  <span className="font-black">{manualNetwork}</span>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 max-w-sm mx-auto">
+                <Button
+                  type="button"
+                  onClick={() => router.push("/")}
+                  className="flex-1 h-12 rounded-2xl font-black uppercase text-xs bg-primary text-white"
+                >
+                  Back to Home Feed
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={resetCheckout}
+                  className="flex-1 h-12 rounded-2xl font-black uppercase text-xs"
+                >
+                  Buy More
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* WIN - DISABLED UNTIL APPROVED - Set WIN_ENABLED=true to enable */}
+          {/* Step 3: MTN MoMo Phone Input Screen */}
+          {winEnabled && stage === "PAYMENT_INPUT" && selectedPackage && (
+            <div className="bg-white dark:bg-[#0D0D12] border border-black/5 dark:border-white/10 rounded-[2rem] p-6 space-y-6 shadow-xl animate-in fade-in duration-200">
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setStage("SELECT")}
+                  className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-widest text-muted-foreground hover:text-foreground"
+                >
+                  <ArrowLeft className="h-4 w-4" /> Change Package
+                </button>
+                <Badge
+                  className={cn(
+                    "px-3 py-1 text-[10px] font-black uppercase tracking-widest border",
+                    currencyMode === "USD"
+                      ? "bg-primary/15 text-primary border-primary/30"
+                      : "bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border-cyan-500/30"
+                  )}
+                >
+                  {currencyMode === "USD" ? "USD ($)" : "LD (L$)"}
+                </Badge>
+              </div>
+
+              {/* Package & Currency Switcher before paying */}
+              <div className="bg-gradient-to-br from-cyan-500/10 to-primary/10 border border-primary/15 rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className="h-12 w-12 rounded-2xl bg-cyan-500/15 flex items-center justify-center shrink-0">
+                      <Gem className="h-6 w-6 text-cyan-500" />
+                    </div>
+                    <div>
+                      <p className="text-xl font-black italic tracking-tight">
+                        {selectedPackage.credits.toLocaleString()} C
+                      </p>
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                        {selectedPackage.label}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                      Total
+                    </p>
+                    <p className="text-2xl font-black text-foreground tabular-nums">
+                      {activePriceFormatted}
                     </p>
                   </div>
                 </div>
 
-                {/* Screenshot upload */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-black italic uppercase tracking-widest">Attach Receipt</h3>
-                    <button onClick={() => { triggerHaptic(5); cancelTransaction(); }} className="text-[10px] font-black text-destructive uppercase tracking-widest flex items-center gap-1.5 hover:opacity-70 transition-opacity">
-                      <Trash2 className="h-3 w-3" /> Cancel
-                    </button>
-                  </div>
-
-                  <div
-                    onClick={() => fileInputRef.current?.click()}
-                    className={cn(
-                      "relative aspect-video w-full rounded-[2rem] border-2 border-dashed flex flex-col items-center justify-center cursor-pointer transition-all overflow-hidden",
-                      uploadedScreenshot ? "border-emerald-500/40 bg-emerald-500/5" : "border-black/10 dark:border-white/10 hover:border-primary/40 bg-white dark:bg-white/5"
-                    )}
-                  >
-                    {uploadedScreenshot ? (
-                      <>
-                        <Image src={uploadedScreenshot} alt="Receipt" fill className="object-cover opacity-30" />
-                        <div className="relative z-10 flex flex-col items-center gap-3">
-                          <div className="h-14 w-14 rounded-2xl bg-emerald-500 flex items-center justify-center shadow-xl">
-                            <CheckCircle2 className="h-7 w-7 text-white" />
-                          </div>
-                          <p className="text-xs font-black uppercase tracking-widest text-emerald-600 dark:text-emerald-400">Receipt Attached</p>
-                          <Button variant="ghost" size="sm" className="text-destructive font-black uppercase text-[10px] h-8" onClick={(e) => { e.stopPropagation(); setUploadedScreenshot(null); }}>Change Image</Button>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="flex flex-col items-center gap-4 text-center px-8">
-                        <div className="p-5 rounded-3xl bg-primary/5 hover:bg-primary/10 transition-colors">
-                          <Upload className="h-9 w-9 text-primary/40" />
-                        </div>
-                        <div>
-                          <p className="text-sm font-black italic uppercase tracking-wide">Tap to upload screenshot</p>
-                          <p className="text-[10px] text-muted-foreground font-medium mt-1">Upload your payment confirmation</p>
-                        </div>
-                      </div>
-                    )}
-                    <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={handleScreenshotUpload} />
+                {/* Allow user to switch USD/LD anytime before paying */}
+                <div className="flex items-center justify-between pt-3 border-t border-black/5 dark:border-white/10">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                    Pay In
+                  </span>
+                  <div className="flex items-center gap-1 bg-white dark:bg-white/5 border border-black/5 dark:border-white/10 rounded-full p-1">
+                    {(["USD", "LD"] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => handleCurrencyToggle(mode)}
+                        className={cn(
+                          "px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest transition-all",
+                          currencyMode === mode
+                            ? "bg-primary text-white shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        {mode === "USD" ? "USD ($)" : "LD (L$)"}
+                      </button>
+                    ))}
                   </div>
                 </div>
+              </div>
 
-                <div className="bg-amber-500/5 border border-amber-500/15 rounded-2xl p-4 flex gap-3">
-                  <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
-                  <p className="text-[11px] font-bold text-amber-600/70 dark:text-amber-400/70 leading-relaxed">
-                    Review may take some time. Go back to the home feed — you'll receive a notification when approved.
-                  </p>
-                </div>
-
-                <Button
-                  className={cn(
-                    "w-full h-14 rounded-2xl font-black italic uppercase tracking-[0.2em] text-base transition-all",
-                    uploadedScreenshot && !isUploading
-                      ? "bg-emerald-600 text-white shadow-xl shadow-emerald-600/20 hover:bg-emerald-700"
-                      : "bg-secondary text-muted-foreground/40 cursor-not-allowed"
-                  )}
-                  disabled={!uploadedScreenshot || isUploading}
-                  onClick={handleSubmitForReview}
+              {/* MTN MoMo Phone Input */}
+              <div className="space-y-2">
+                <label
+                  htmlFor="mtn-momo-phone"
+                  className="text-xs font-black uppercase tracking-widest flex items-center gap-2"
                 >
-                  {isUploading ? <><Clock className="mr-2 h-5 w-5 animate-spin" /> Synchronizing...</> : "Submit for Review"}
+                  <Smartphone className="h-4 w-4 text-yellow-500" />
+                  MTN MoMo Phone Number
+                </label>
+                <div className="relative">
+                  <div className="absolute left-3.5 top-1/2 -translate-y-1/2 h-8 px-2.5 rounded-lg bg-yellow-500/15 border border-yellow-500/30 flex items-center justify-center">
+                    <span className="text-[11px] font-black text-yellow-600 dark:text-yellow-400">
+                      MTN +231
+                    </span>
+                  </div>
+                  <input
+                    id="mtn-momo-phone"
+                    type="tel"
+                    inputMode="numeric"
+                    autoComplete="tel"
+                    placeholder="231889322188"
+                    value={msisdnInput}
+                    onChange={(e) => {
+                      const digitsOnly = normalizeMsisdnInput(e.target.value).replace(/[^\d]/g, "");
+                      setMsisdnInput(digitsOnly.slice(0, 12));
+                    }}
+                    onBlur={() => setMsisdnTouched(true)}
+                    className={cn(
+                      "w-full h-14 pl-28 pr-4 rounded-2xl bg-black/5 dark:bg-white/5 border text-base font-black tracking-wider font-mono focus:outline-none focus:ring-2 transition-all",
+                      msisdnTouched && !msisdnValidation.valid
+                        ? "border-destructive focus:ring-destructive/30"
+                        : "border-black/10 dark:border-white/10 focus:ring-primary/40"
+                    )}
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground font-medium">
+                  Enter 12 digits starting with <span className="font-black text-foreground">231</span> (e.g. <span className="font-mono font-bold">231889322188</span>).
+                </p>
+                {msisdnTouched && !msisdnValidation.valid && (
+                  <p className="text-xs font-bold text-destructive flex items-center gap-1.5 pt-1">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    {msisdnValidation.error}
+                  </p>
+                )}
+              </div>
+
+              <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4 flex items-start gap-3">
+                <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
+                <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 leading-relaxed">
+                  You will receive an instant MTN MoMo PIN prompt directly on your phone. Credits are added automatically as soon as you confirm.
+                </p>
+              </div>
+
+              <Button
+                type="button"
+                onClick={() => void submitMomoPayment()}
+                className="w-full h-14 rounded-2xl font-black italic uppercase tracking-wider text-sm sm:text-base bg-yellow-500 hover:bg-yellow-400 text-black shadow-xl shadow-yellow-500/20 transition-all"
+              >
+                PAY WITH MTN MOMO — {activePriceFormatted}
+              </Button>
+            </div>
+          )}
+
+          {/* WIN - DISABLED UNTIL APPROVED - Set WIN_ENABLED=true to enable */}
+          {/* Step 4A: Waiting for USSD PIN */}
+          {winEnabled && stage === "WAITING_PIN" && selectedPackage && (
+            <div className="bg-white dark:bg-[#0D0D12] border border-primary/20 rounded-[2rem] p-8 text-center space-y-6 shadow-xl animate-in zoom-in-95 duration-300">
+              <div className="relative mx-auto h-20 w-20 flex items-center justify-center">
+                <div className="absolute inset-0 rounded-full bg-yellow-500/20 animate-ping" />
+                <div className="relative h-16 w-16 rounded-2xl bg-yellow-500 flex items-center justify-center shadow-lg">
+                  <Loader2 className="h-8 w-8 text-black animate-spin" />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Badge className="bg-yellow-500/15 text-yellow-600 dark:text-yellow-400 border-yellow-500/30 uppercase text-[10px] font-black tracking-widest">
+                  MTN MoMo Prompt Sent
+                </Badge>
+                <h3 className="text-xl sm:text-2xl font-black italic uppercase tracking-tight">
+                  Check Your Phone
+                </h3>
+                <p className="text-sm font-medium text-muted-foreground max-w-sm mx-auto leading-relaxed">
+                  Check your phone — enter your MTN MoMo PIN to confirm{" "}
+                  <span className="font-black text-foreground">{activePriceFormatted}</span> for{" "}
+                  <span className="font-black text-primary">
+                    +{selectedPackage.credits.toLocaleString()} Credits
+                  </span>
+                  .
+                </p>
+              </div>
+
+              <div className="bg-black/5 dark:bg-white/5 rounded-2xl p-4 max-w-sm mx-auto space-y-1.5">
+                <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                  Listening for Confirmation · {elapsedSeconds}s / 90s
+                </p>
+                {activeExternalId && (
+                  <p className="text-[11px] font-mono text-muted-foreground truncate">
+                    Ref: {activeExternalId}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Step 4B: Pending after 90s */}
+          {winEnabled && stage === "STILL_PENDING" && selectedPackage && (
+            <div className="bg-white dark:bg-[#0D0D12] border border-amber-500/30 rounded-[2rem] p-8 text-center space-y-6 shadow-xl animate-in fade-in duration-300">
+              <div className="mx-auto h-16 w-16 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
+                <Clock className="h-8 w-8 text-amber-500" />
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-xl font-black italic uppercase tracking-tight">
+                  Still Waiting For Your PIN
+                </h3>
+                <p className="text-sm font-medium text-muted-foreground max-w-sm mx-auto leading-relaxed">
+                  Still waiting for MTN MoMo PIN confirmation. Once you confirm on your phone, tap Check Status below to verify and add your credits.
+                </p>
+              </div>
+
+              {activeExternalId && (
+                <p className="text-xs font-mono text-muted-foreground">
+                  Reference: {activeExternalId}
+                </p>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-3 max-w-sm mx-auto">
+                <Button
+                  type="button"
+                  disabled={isCheckingStatus}
+                  onClick={() => void checkStatusOnce(activeExternalId, activeReferenceId, true)}
+                  className="flex-1 h-12 rounded-2xl font-black uppercase text-xs gap-2"
+                >
+                  <RefreshCw className={cn("h-4 w-4", isCheckingStatus && "animate-spin")} />
+                  {isCheckingStatus ? "Checking..." : "Check Status"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => router.push("/")}
+                  className="flex-1 h-12 rounded-2xl font-black uppercase text-xs"
+                >
+                  Back to Home Feed
                 </Button>
               </div>
-            )
+            </div>
+          )}
+
+          {/* Step 4C: Payment Successful */}
+          {winEnabled && stage === "SUCCESS" && successDetails && (
+            <div className="bg-white dark:bg-[#0D0D12] border border-emerald-500/30 rounded-[2rem] p-8 text-center space-y-6 shadow-2xl animate-in zoom-in-95 duration-300">
+              <div className="mx-auto h-20 w-20 rounded-3xl bg-emerald-500 flex items-center justify-center shadow-xl shadow-emerald-500/30">
+                <CheckCircle2 className="h-10 w-10 text-white" />
+              </div>
+
+              <div className="space-y-2">
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 uppercase text-[10px] font-black tracking-widest">
+                  MTN MoMo Confirmed
+                </Badge>
+                <h3 className="text-2xl font-black italic uppercase tracking-tight text-emerald-600 dark:text-emerald-400">
+                  Payment Successful!
+                </h3>
+                <p className="text-base font-bold text-foreground">
+                  +{successDetails.creditsAdded.toLocaleString()} Credits added.
+                </p>
+                <p className="text-sm font-black text-muted-foreground">
+                  New balance:{" "}
+                  <span className="text-foreground tabular-nums">
+                    {successDetails.newBalance.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{" "}
+                    C
+                  </span>
+                </p>
+              </div>
+
+              <div className="bg-black/5 dark:bg-white/5 rounded-2xl p-4 max-w-sm mx-auto text-left space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground font-bold uppercase text-[10px]">Amount Paid</span>
+                  <span className="font-black">
+                    {formatCurrencyAmount(successDetails.amountPaid, successDetails.currency)}
+                  </span>
+                </div>
+                {successDetails.externalID && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground font-bold uppercase text-[10px]">Receipt ID</span>
+                    <span className="font-mono font-bold truncate">{successDetails.externalID}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 max-w-sm mx-auto">
+                <Button
+                  type="button"
+                  onClick={() => router.push("/")}
+                  className="flex-1 h-12 rounded-2xl font-black uppercase text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                >
+                  Back to Home Feed
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={resetCheckout}
+                  className="flex-1 h-12 rounded-2xl font-black uppercase text-xs"
+                >
+                  Buy More
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Step 4D: Payment Failed */}
+          {winEnabled && stage === "FAILED" && selectedPackage && (
+            <div className="bg-white dark:bg-[#0D0D12] border border-destructive/30 rounded-[2rem] p-8 text-center space-y-6 shadow-xl animate-in fade-in duration-300">
+              <div className="mx-auto h-16 w-16 rounded-2xl bg-destructive/15 border border-destructive/30 flex items-center justify-center">
+                <XCircle className="h-8 w-8 text-destructive" />
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-xl font-black italic uppercase tracking-tight text-destructive">
+                  Payment Not Completed
+                </h3>
+                <p className="text-sm font-medium text-muted-foreground max-w-sm mx-auto leading-relaxed">
+                  {failureMessage}
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 max-w-sm mx-auto">
+                <Button
+                  type="button"
+                  onClick={() => void submitMomoPayment({ isRetry: true })}
+                  className="flex-1 h-12 rounded-2xl font-black uppercase text-xs bg-primary text-white gap-2"
+                >
+                  <RefreshCw className="h-4 w-4" /> Try Again
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setStage("PAYMENT_INPUT")}
+                  className="flex-1 h-12 rounded-2xl font-black uppercase text-xs"
+                >
+                  Edit Number
+                </Button>
+              </div>
+            </div>
           )}
 
           {/* Support ticket button */}
           <button
-            onClick={() => { triggerHaptic(10); setIsTicketOpen(true); }}
+            type="button"
+            onClick={() => {
+              triggerHaptic(10);
+              setIsTicketOpen(true);
+            }}
             className="w-full flex items-center gap-4 bg-white dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-[1.5rem] p-4 hover:border-primary/20 transition-all shadow-sm active:scale-[0.98] group"
           >
             <div className="h-10 w-10 bg-primary/10 rounded-xl flex items-center justify-center shrink-0">
               <HelpCircle className="h-5 w-5 text-primary" />
             </div>
             <div className="flex flex-col items-start text-left">
-              <span className="text-sm font-black italic uppercase tracking-tight">Need Help?</span>
-              <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Contact support for payment issues</span>
+              <span className="text-sm font-black italic uppercase tracking-tight">
+                Need Help?
+              </span>
+              <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
+                Contact support for payment issues
+              </span>
             </div>
             <ChevronRight className="h-4 w-4 text-muted-foreground ml-auto group-hover:text-primary transition-colors" />
           </button>
@@ -661,21 +1340,32 @@ export default function CurrencyHub() {
           <div className="text-center opacity-20 pb-4">
             <div className="flex items-center justify-center gap-2">
               <Zap className="h-3 w-3 text-primary" />
-              <span className="text-[9px] font-black uppercase tracking-[0.4em]">ViMore Vault v1.5.0</span>
+              <span className="text-[9px] font-black uppercase tracking-[0.4em]">
+                ViMore Vault · Media Tech Liberia
+              </span>
             </div>
           </div>
         </main>
 
-        {/* Package Detail Overlay */}
-        {selectedPackage && (
+        {/* Step 2: Confirm Purchase Overlay */}
+        {stage === "CONFIRM" && selectedPackage && (
           <div className="fixed inset-0 z-[100] bg-black/95 backdrop-blur-2xl flex flex-col animate-in fade-in duration-300">
             <header className="h-16 px-4 flex items-center justify-between shrink-0 border-b border-white/5">
-              <Button variant="ghost" size="icon" className="text-white/70 hover:text-white rounded-full" onClick={() => setSelectedPackage(null)}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="text-white/70 hover:text-white rounded-full"
+                onClick={resetCheckout}
+              >
                 <X className="h-5 w-5" />
               </Button>
               <div className="text-center">
-                <h2 className="text-sm font-black italic uppercase tracking-widest text-white">Confirm Purchase</h2>
-                <p className="text-[10px] text-primary font-bold uppercase tracking-widest">{selectedPackage.label}</p>
+                <h2 className="text-sm font-black italic uppercase tracking-widest text-white">
+                  Confirm Purchase
+                </h2>
+                <p className="text-[10px] text-primary font-bold uppercase tracking-widest">
+                  {selectedPackage.label}
+                </p>
               </div>
               <div className="w-10" />
             </header>
@@ -683,59 +1373,101 @@ export default function CurrencyHub() {
             <div className="flex-1 overflow-y-auto p-6">
               <div className="max-w-sm mx-auto space-y-6">
                 {/* Warning */}
-                <div className="bg-red-500/10 border border-red-500/20 rounded-[2rem] p-6 space-y-3">
+                <div className="bg-amber-500/10 border border-amber-500/20 rounded-[2rem] p-6 space-y-3">
                   <div className="flex items-center gap-3">
-                    <div className="h-12 w-12 bg-red-500 rounded-2xl flex items-center justify-center shrink-0">
-                      <AlertTriangle className="h-6 w-6 text-white" />
+                    <div className="h-12 w-12 bg-amber-500 rounded-2xl flex items-center justify-center shrink-0">
+                      <AlertTriangle className="h-6 w-6 text-black" />
                     </div>
                     <div>
-                      <h3 className="font-black italic uppercase tracking-tighter text-red-400 text-lg">Warning</h3>
-                      <p className="text-[10px] text-red-400/60 font-bold uppercase">Read before proceeding</p>
+                      <h3 className="font-black italic uppercase tracking-tighter text-amber-400 text-lg">
+                        {winEnabled ? "Important Notice" : "Security Warning"}
+                      </h3>
+                      <p className="text-[10px] text-amber-400/70 font-bold uppercase">
+                        {winEnabled ? "MTN MoMo Liberia" : "Keep Your Code Safe"}
+                      </p>
                     </div>
                   </div>
-                  <p className="text-sm text-red-300/80 leading-relaxed">
-                    Do NOT share your payment code with anyone. Once you proceed, you must complete the payment before the session expires.
+                  <p className="text-sm text-amber-100/80 leading-relaxed">
+                    {winEnabled
+                      ? "Once you proceed, enter your Liberia MTN MoMo number to receive a secure PIN prompt on your phone. Credits are delivered immediately with zero extra fees."
+                      : "Do NOT share your payment code with anyone else. Include this reference code when completing your transfer to Amos Kortu and upload your receipt screenshot."}
                   </p>
                 </div>
 
                 {/* Package summary */}
-                <div className={cn(
-                  "rounded-[2rem] p-6 space-y-4",
-                  selectedPackage.type === 'Gold'
-                    ? "bg-gradient-to-br from-amber-500/20 to-orange-500/10 border border-amber-500/20"
-                    : "bg-gradient-to-br from-cyan-500/20 to-blue-500/10 border border-cyan-500/20"
-                )}>
+                <div className="rounded-[2rem] p-6 space-y-4 bg-gradient-to-br from-cyan-500/20 to-blue-500/10 border border-cyan-500/20">
                   <div className="flex items-center gap-4">
-                    {selectedPackage.type === 'Gold'
-                      ? <Coins className="h-10 w-10 text-amber-400" />
-                      : <Gem className="h-10 w-10 text-cyan-400" />
-                    }
+                    <Gem className="h-10 w-10 text-cyan-400" />
                     <div>
                       <p className="text-3xl font-black italic text-white">
-                        {Number(selectedPackage.gd || selectedPackage.d || 0).toLocaleString()} {selectedPackage.type === 'Gold' ? 'GD' : 'C'}
+                        {selectedPackage.credits.toLocaleString()} C
                       </p>
-                      <p className="text-xs font-bold text-white/40 uppercase tracking-widest">{selectedPackage.label}</p>
+                      <p className="text-xs font-bold text-white/50 uppercase tracking-widest">
+                        {selectedPackage.label}
+                      </p>
                     </div>
                   </div>
+
+                  {!winEnabled && manualRefCode && (
+                    <div className="bg-black/30 rounded-2xl p-3.5 flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase text-white/50 tracking-widest">
+                        Ref Code
+                      </span>
+                      <span className="font-mono text-sm font-black text-amber-400 tracking-wider">
+                        {manualRefCode}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Quick currency toggle in confirm modal */}
+                  <div className="flex items-center justify-between pt-2">
+                    <span className="text-[10px] font-black uppercase text-white/50 tracking-widest">
+                      Currency
+                    </span>
+                    <div className="flex items-center gap-1 bg-black/40 rounded-full p-1">
+                      {(["USD", "LD"] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => handleCurrencyToggle(mode)}
+                          className={cn(
+                            "px-4 py-1 rounded-full text-[10px] font-black uppercase tracking-widest transition-all",
+                            currencyMode === mode
+                              ? "bg-primary text-white"
+                              : "text-white/60 hover:text-white"
+                          )}
+                        >
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="bg-black/30 rounded-2xl p-4 flex items-center justify-between">
-                    <span className="text-xs font-black uppercase text-white/40 tracking-widest">Total</span>
+                    <span className="text-xs font-black uppercase text-white/40 tracking-widest">
+                      Total
+                    </span>
                     <span className="text-2xl font-black text-white">
-                      {currencyMode === 'USD' ? `$${selectedPackage.priceUSD.toFixed(2)}` : `L$ ${selectedPackage.priceLD.toLocaleString()}`}
+                      {activePriceFormatted}
                     </span>
                   </div>
                 </div>
 
                 <Button
-                  className="w-full h-14 rounded-2xl font-black italic uppercase tracking-[0.2em] bg-primary text-white shadow-xl shadow-primary/20 hover:scale-[1.02] active:scale-95 transition-all"
-                  onClick={handleProceedToPayment}
-                  disabled={isGeneratingCode}
+                  type="button"
+                  className="w-full h-14 rounded-2xl font-black italic uppercase tracking-[0.15em] bg-primary text-white shadow-xl shadow-primary/20 hover:scale-[1.02] active:scale-95 transition-all"
+                  onClick={handleProceedToPaymentInput}
                 >
-                  {isGeneratingCode
-                    ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Generating...</>
-                    : "Proceed to Payment"
-                  }
+                  {winEnabled ? "Proceed to Payment" : "COMPLETE YOUR PAYMENT"}
                 </Button>
-                <Button variant="ghost" className="w-full text-white/40 font-bold uppercase text-[10px]" onClick={() => setSelectedPackage(null)}>Cancel</Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="w-full text-white/40 font-bold uppercase text-[10px]"
+                  onClick={resetCheckout}
+                >
+                  Cancel
+                </Button>
               </div>
             </div>
           </div>
@@ -745,37 +1477,95 @@ export default function CurrencyHub() {
         {isTicketOpen && (
           <div className="fixed inset-0 z-[200] bg-black/95 backdrop-blur-2xl flex flex-col animate-in fade-in duration-300">
             <header className="h-16 px-4 flex items-center justify-between shrink-0 border-b border-white/5">
-              <Button variant="ghost" size="icon" className="text-white/70 hover:text-white rounded-full" onClick={() => setIsTicketOpen(false)}><X className="h-5 w-5" /></Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="text-white/70 hover:text-white rounded-full"
+                onClick={() => setIsTicketOpen(false)}
+              >
+                <X className="h-5 w-5" />
+              </Button>
               <div className="text-center">
-                <h2 className="text-sm font-black italic uppercase tracking-widest text-white">Support Ticket</h2>
-                <p className="text-[10px] text-primary font-bold uppercase tracking-widest">Payment Help</p>
+                <h2 className="text-sm font-black italic uppercase tracking-widest text-white">
+                  Support Ticket
+                </h2>
+                <p className="text-[10px] text-primary font-bold uppercase tracking-widest">
+                  Payment Help
+                </p>
               </div>
               <div className="w-10" />
             </header>
             <div className="flex-1 overflow-y-auto p-6">
               <div className="max-w-sm mx-auto space-y-5">
                 <div className="space-y-1.5">
-                  <label className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40">Subject</label>
-                  <input value={ticketSubject} onChange={e => setTicketSubject(e.target.value)} placeholder="Describe your issue..." className="w-full h-12 bg-white/5 border border-white/10 rounded-2xl px-4 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-primary/40 placeholder:text-white/20" />
+                  <label className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40">
+                    Subject
+                  </label>
+                  <input
+                    value={ticketSubject}
+                    onChange={(e) => setTicketSubject(e.target.value)}
+                    placeholder="Describe your issue..."
+                    className="w-full h-12 bg-white/5 border border-white/10 rounded-2xl px-4 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-primary/40 placeholder:text-white/20"
+                  />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40">Category</label>
+                  <label className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40">
+                    Category
+                  </label>
                   <div className="flex flex-wrap gap-2">
-                    {['Finance', 'Technical', 'Identity', 'Rewards', 'Other'].map(cat => (
-                      <button key={cat} onClick={() => setTicketCategory(cat)} className={cn("px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all", ticketCategory === cat ? "bg-primary text-white" : "bg-white/5 text-white/40 hover:bg-white/10")}>{cat}</button>
-                    ))}
+                    {["Finance", "Technical", "Identity", "Rewards", "Other"].map(
+                      (cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setTicketCategory(cat)}
+                          className={cn(
+                            "px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all",
+                            ticketCategory === cat
+                              ? "bg-primary text-white"
+                              : "bg-white/5 text-white/40 hover:bg-white/10"
+                          )}
+                        >
+                          {cat}
+                        </button>
+                      )
+                    )}
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40">Message</label>
-                  <textarea value={ticketMessage} onChange={e => setTicketMessage(e.target.value)} placeholder="Provide details..." rows={5} className="w-full bg-white/5 border border-white/10 rounded-2xl px-4 py-3 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-primary/40 resize-none placeholder:text-white/20" />
+                  <label className="text-[9px] font-black uppercase tracking-[0.3em] text-white/40">
+                    Message
+                  </label>
+                  <textarea
+                    value={ticketMessage}
+                    onChange={(e) => setTicketMessage(e.target.value)}
+                    placeholder="Provide details..."
+                    rows={5}
+                    className="w-full bg-white/5 border border-white/10 rounded-2xl px-4 py-3 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-primary/40 resize-none placeholder:text-white/20"
+                  />
                 </div>
                 <Button
-                  className={cn("w-full h-14 rounded-2xl font-black italic uppercase tracking-widest transition-all gap-3", ticketSubject && ticketMessage && !isSubmittingTicket ? "bg-primary text-white shadow-xl shadow-primary/20" : "bg-white/5 text-white/20 cursor-not-allowed")}
+                  type="button"
+                  className={cn(
+                    "w-full h-14 rounded-2xl font-black italic uppercase tracking-widest transition-all gap-3",
+                    ticketSubject && ticketMessage && !isSubmittingTicket
+                      ? "bg-primary text-white shadow-xl shadow-primary/20"
+                      : "bg-white/5 text-white/20 cursor-not-allowed"
+                  )}
                   onClick={handleSubmitTicket}
-                  disabled={!ticketSubject || !ticketMessage || isSubmittingTicket}
+                  disabled={
+                    !ticketSubject || !ticketMessage || isSubmittingTicket
+                  }
                 >
-                  {isSubmittingTicket ? <><Loader2 className="h-5 w-5 animate-spin" /> Submitting...</> : <><Send className="h-5 w-5" /> Submit Ticket</>}
+                  {isSubmittingTicket ? (
+                    <>
+                      <Loader2 className="h-5 w-5 animate-spin" /> Submitting...
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-5 w-5" /> Submit Ticket
+                    </>
+                  )}
                 </Button>
               </div>
             </div>

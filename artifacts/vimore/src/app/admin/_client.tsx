@@ -113,6 +113,7 @@ import { useAdminAlerts } from "@/context/AdminAlertsContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { cn } from "@/lib/utils";
 import { BUCKET, toProxyUrl, getFileUrl, databases, DATABASE_ID, COL, Query } from "@/lib/appwrite";
+import { WinAggregatorAdminPanel } from "@/components/admin/winaggregator-panel";
 import Link from "next/link";
 import { 
   Area, 
@@ -170,8 +171,8 @@ interface TreasurySnapshot {
 }
 type EconomySubTab = "outbound" | "inbound";
 
-export default function AdminDashboard() {
-  const { withdrawalHistory, paymentRequests, reports, tickets, processWithdrawal, approvePaymentRequest, rejectPaymentRequest, triggerHaptic, posts, settings, updateSettings, auditLogs, addAuditLog, adStats, intelligenceMetrics, connections, currentUser, staff, promoteUser, demoteUser, refreshAdminData, updateUserIdentity, handleReportAction, handleTicketAction, replyToTicket, submitTicket, uploadMedia, isLoading, allUsers, refreshAllUsers, banUser, suspendUser, warnUser, sendAdminBroadcast, broadcastHistory, adminDeleteProduct } = usePosts();
+export default function AdminDashboard({ winEnabled = false }: { winEnabled?: boolean } = {}) {
+  const { withdrawalHistory, reports, tickets, processWithdrawal, triggerHaptic, posts, settings, updateSettings, auditLogs, addAuditLog, adStats, intelligenceMetrics, connections, currentUser, staff, promoteUser, demoteUser, refreshAdminData, updateUserIdentity, handleReportAction, handleTicketAction, replyToTicket, submitTicket, uploadMedia, isLoading, allUsers, refreshAllUsers, banUser, suspendUser, warnUser, sendAdminBroadcast, broadcastHistory, adminDeleteProduct } = usePosts();
   const { t } = useTranslation();
   const { toast } = useToast();
   const {
@@ -337,10 +338,6 @@ export default function AdminDashboard() {
   const [withdrawalProofFile, setWithdrawalProofFile] = useState<File | null>(null);
   const [withdrawalProofPreview, setWithdrawalProofPreview] = useState<string | null>(null);
 
-  // Payment action dialogs
-  const [paymentActionTarget, setPaymentActionTarget] = useState<{ id: string; action: 'APPROVED' | 'REJECTED' } | null>(null);
-  const [paymentRejectReason, setPaymentRejectReason] = useState("");
-  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [sendingReply, setSendingReply] = useState<string | null>(null);
   const [broadcastSent, setBroadcastSent] = useState<number | null>(null);
 
@@ -457,11 +454,6 @@ export default function AdminDashboard() {
     [withdrawalHistory]
   );
 
-  const pendingPayments = useMemo(() => 
-    paymentRequests.filter(p => p.status === 'PENDING'), 
-    [paymentRequests]
-  );
-
   const userMap = useMemo(() => {
     const map: Record<string, typeof allUsers[0]> = {};
     for (const u of allUsers) { if (u.username) map[u.username] = u; }
@@ -572,32 +564,6 @@ export default function AdminDashboard() {
       setWithdrawalActionTarget(null);
       setWithdrawalProofFile(null);
       setWithdrawalProofPreview(null);
-    }
-  };
-
-  const handleOpenPaymentDialog = (id: string, action: 'APPROVED' | 'REJECTED') => {
-    setPaymentRejectReason("");
-    setPaymentActionTarget({ id, action });
-  };
-
-  const handleConfirmPayment = async () => {
-    if (!paymentActionTarget) return;
-    setIsProcessingPayment(true);
-    triggerHaptic(paymentActionTarget.action === 'APPROVED' ? 50 : 100);
-    try {
-      if (paymentActionTarget.action === 'APPROVED') {
-        await approvePaymentRequest(paymentActionTarget.id);
-      } else {
-        await rejectPaymentRequest(paymentActionTarget.id, paymentRejectReason);
-      }
-      toast({ title: paymentActionTarget.action === 'APPROVED' ? "Payment Approved" : "Payment Rejected" });
-      if (oversightData) fetchOversightData();
-    } catch (e: any) {
-      toast({ variant: 'destructive', title: 'Action Failed', description: e?.message || 'Could not process payment.' });
-    } finally {
-      setIsProcessingPayment(false);
-      setPaymentActionTarget(null);
-      setPaymentRejectReason("");
     }
   };
 
@@ -1123,6 +1089,19 @@ export default function AdminDashboard() {
               </Link>
             )}
             {isSuper && (
+              <Link href="/admin/payments">
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start gap-4 h-11 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary/50 hover:border-amber-500/30 border border-transparent"
+                >
+                  <CreditCard className="h-4 w-4 shrink-0 text-amber-400" />
+                  {isSidebarOpen && (
+                    <span className="font-bold text-xs uppercase tracking-widest text-amber-400">Payments</span>
+                  )}
+                </Button>
+              </Link>
+            )}
+            {isSuper && (
               <Link href="/admin/financial-monitor">
                 <Button
                   variant="ghost"
@@ -1197,13 +1176,17 @@ export default function AdminDashboard() {
                   </div>
                 </div>
                 <div className="bg-card/60 border border-border/50 rounded-3xl p-4 flex items-center gap-3">
-                  <div className="h-10 w-10 bg-primary/10 rounded-2xl flex items-center justify-center shrink-0">
-                    <ArrowDownCircle className="h-5 w-5 text-primary" />
+                  <div className="h-10 w-10 bg-emerald-500/10 rounded-2xl flex items-center justify-center shrink-0">
+                    <ShieldCheck className="h-5 w-5 text-emerald-500" />
                   </div>
                   <div>
-                    <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Pending</p>
-                    <p className="text-xl font-black text-primary">{pendingPayments.length}</p>
-                    <p className="text-[9px] text-muted-foreground font-bold">Payments</p>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Payments</p>
+                    <p className="text-sm font-black text-emerald-500">
+                      {winEnabled ? "Auto MTN MoMo" : "Manual Review"}
+                    </p>
+                    <p className="text-[9px] text-muted-foreground font-bold">
+                      {winEnabled ? "Live Polling (5s)" : "MTN MoMo"}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -1214,16 +1197,12 @@ export default function AdminDashboard() {
                   {pendingWithdrawals.length > 0 ? pendingWithdrawals.map((w) => {
                     const wUser = userMap[w.username];
                     const accountRef = w.account_number || w.accountNumber || w.payment_details || '';
-                    const methodColor = (w.method || '').toLowerCase().includes('orange') ? 'orange' : 'yellow';
                     return (
                       <div key={w.$id} className="bg-card border border-border rounded-[2rem] overflow-hidden shadow-lg">
                         {/* Header strip */}
-                        <div className={cn(
-                          "px-5 py-2 flex items-center justify-between",
-                          methodColor === 'orange' ? "bg-orange-500/10 border-b border-orange-500/20" : "bg-yellow-500/10 border-b border-yellow-500/20"
-                        )}>
-                          <span className={cn("text-[9px] font-black uppercase tracking-[0.2em]", methodColor === 'orange' ? "text-orange-500" : "text-yellow-600 dark:text-yellow-400")}>Withdrawal Request</span>
-                          <Badge className={cn("text-[9px] font-black uppercase border-none px-3", methodColor === 'orange' ? "bg-orange-500/20 text-orange-500" : "bg-yellow-500/20 text-yellow-600 dark:text-yellow-400")}>{w.method || 'Mobile Money'}</Badge>
+                        <div className="px-5 py-2 flex items-center justify-between bg-yellow-500/10 border-b border-yellow-500/20">
+                          <span className="text-[9px] font-black uppercase tracking-[0.2em] text-yellow-600 dark:text-yellow-400">Withdrawal Request</span>
+                          <Badge className="text-[9px] font-black uppercase border-none px-3 bg-yellow-500/20 text-yellow-600 dark:text-yellow-400">{w.method || 'MTN MoMo'}</Badge>
                         </div>
 
                         <div className="p-5 space-y-4">
@@ -1298,111 +1277,54 @@ export default function AdminDashboard() {
                 </div>
               )}
 
-              {/* Inbound — Payments */}
+              {/* Inbound — Manual Payment Review when WIN_ENABLED=false; WIN panel when WIN_ENABLED=true */}
               {economySubTab === 'inbound' && (
-                <div className="space-y-4">
-                  {pendingPayments.length > 0 ? pendingPayments.map((p) => {
-                    const pUser = userMap[p.username];
-                    const coinColor = (p.coin_type || '').toLowerCase() === 'diamond' || (p.coin_type || '').toLowerCase() === 'credit' ? 'cyan' : 'amber';
-                    return (
-                      <div key={p.$id} className="bg-card border border-border rounded-[2rem] overflow-hidden shadow-lg">
-                        {/* Header strip */}
-                        <div className={cn(
-                          "px-5 py-2 flex items-center justify-between",
-                          coinColor === 'cyan' ? "bg-cyan-500/10 border-b border-cyan-500/20" : "bg-amber-500/10 border-b border-amber-500/20"
-                        )}>
-                          <span className={cn("text-[9px] font-black uppercase tracking-[0.2em]", coinColor === 'cyan' ? "text-cyan-500" : "text-amber-500")}>Payment Request</span>
-                          <Badge className={cn("text-[9px] font-black uppercase border-none px-3", coinColor === 'cyan' ? "bg-cyan-500/20 text-cyan-500" : "bg-amber-500/20 text-amber-500")}>
-                            {coinColor === 'cyan' ? <Gem className="h-3 w-3 mr-1 inline" /> : <Coins className="h-3 w-3 mr-1 inline" />}
-                            {p.coin_amount || ''} {p.coin_type || 'Gold'}
-                          </Badge>
-                        </div>
-
-                        <div className="p-5 space-y-4">
-                          {/* User identity row */}
-                          <div className="flex items-center gap-4">
-                            <Avatar className="h-16 w-16 border-2 border-border rounded-2xl shrink-0">
-                              <AvatarImage src={pUser?.avatar} className="object-cover" />
-                              <AvatarFallback className="text-lg font-black rounded-2xl bg-primary/10">{(p.username || '?')[0].toUpperCase()}</AvatarFallback>
-                            </Avatar>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <p className="font-black text-base leading-tight">{pUser?.name || p.name || p.username}</p>
-                                {pUser?.isVerified && <CheckCircle2 className="h-4 w-4 text-primary fill-primary shrink-0" />}
-                              </div>
-                              <p className="text-[11px] font-bold text-muted-foreground">@{p.username}</p>
-                              {p.$createdAt && (
-                                <p className="text-[10px] text-muted-foreground/60 font-medium mt-0.5">
-                                  {new Date(p.$createdAt).toLocaleString()}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Package + amount details */}
-                          <div className="grid grid-cols-2 gap-2">
-                            <div className="bg-secondary/30 rounded-2xl p-3">
-                              <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1">Package</p>
-                              <p className="font-black text-sm leading-tight">{p.packageName || '—'}</p>
-                            </div>
-                            <div className={cn("rounded-2xl p-3 border", coinColor === 'cyan' ? "bg-cyan-500/10 border-cyan-500/20" : "bg-amber-500/10 border-amber-500/20")}>
-                              <p className={cn("text-[9px] font-black uppercase tracking-widest mb-1", coinColor === 'cyan' ? "text-cyan-500/70" : "text-amber-500/70")}>Amount Paid</p>
-                              <p className={cn("font-black text-lg leading-tight", coinColor === 'cyan' ? "text-cyan-500" : "text-amber-500")}>
-                                {p.currency === 'USD' ? '$' : 'L$'} {p.amount}
-                              </p>
-                            </div>
-                          </div>
-
-                          {/* Ref code */}
-                          {p.code && (
-                            <div className="bg-secondary/20 rounded-2xl px-4 py-2.5 flex items-center justify-between">
-                              <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">Ref Code</p>
-                              <p className="font-black text-sm font-mono text-primary tracking-widest">{p.code}</p>
-                            </div>
-                          )}
-
-                          {/* Screenshot — full width, prominent */}
-                          {p.screenshot ? (
-                            <div
-                              className="relative w-full rounded-2xl overflow-hidden cursor-zoom-in group"
-                              style={{ aspectRatio: '9/16', maxHeight: '480px' }}
-                              onClick={() => setSelectedReceipt(p.screenshot)}
-                            >
-                              <Image src={p.screenshot} alt="Payment Confirmation" fill referrerPolicy="no-referrer" className="object-cover" />
-                              <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-                              <div className="absolute bottom-3 left-0 right-0 flex justify-center">
-                                <div className="bg-black/70 backdrop-blur-sm rounded-xl px-4 py-2 flex items-center gap-2 group-hover:bg-primary/80 transition-colors">
-                                  <Eye className="h-4 w-4 text-white" />
-                                  <span className="text-white text-[10px] font-black uppercase tracking-widest">Tap to Zoom</span>
-                                </div>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="w-full rounded-2xl bg-secondary/20 border border-dashed border-border flex items-center justify-center py-10 gap-2">
-                              <ImageIcon className="h-5 w-5 text-muted-foreground/40" />
-                              <p className="text-xs font-black uppercase text-muted-foreground/40">No screenshot uploaded</p>
-                            </div>
-                          )}
-
-                          {/* Actions */}
-                          <div className="flex gap-2 pt-1">
-                            <Button className="flex-1 h-12 rounded-2xl bg-green-500/10 text-green-600 hover:bg-green-500 hover:text-white font-black uppercase text-xs transition-all gap-2" onClick={() => handleOpenPaymentDialog(p.$id, 'APPROVED')}>
-                              <Check className="h-4 w-4" />Approve
-                            </Button>
-                            <Button className="flex-1 h-12 rounded-2xl bg-destructive/10 text-destructive hover:bg-destructive hover:text-white font-black uppercase text-xs transition-all gap-2" onClick={() => handleOpenPaymentDialog(p.$id, 'REJECTED')}>
-                              <X className="h-4 w-4" />Reject
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  }) : (
-                    <div className="py-16 flex flex-col items-center gap-3 bg-card/30 rounded-3xl border border-dashed border-border">
-                      <ArrowDownCircle className="h-10 w-10 text-muted-foreground/20" />
-                      <p className="text-xs font-black uppercase tracking-widest text-muted-foreground/50">No pending payments</p>
+                winEnabled ? (
+                  // WIN - DISABLED UNTIL APPROVED - Set WIN_ENABLED=true to enable
+                  isSuper ? (
+                    <WinAggregatorAdminPanel />
+                  ) : (
+                    <div className="py-16 px-6 flex flex-col items-center text-center gap-3 bg-card/40 rounded-3xl border border-dashed border-border">
+                      <ShieldCheck className="h-10 w-10 text-emerald-500/60" />
+                      <p className="text-xs font-black uppercase tracking-widest text-foreground">
+                        Automated MTN MoMo Gateway Active
+                      </p>
+                      <p className="text-xs text-muted-foreground max-w-sm">
+                        Credit purchases are verified automatically via WinAggregator MTN MoMo. Gateway settlement logs and balance controls are restricted to Super Admin.
+                      </p>
                     </div>
-                  )}
-                </div>
+                  )
+                ) : isSuper ? (
+                  <div className="bg-card border border-border rounded-[2rem] p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-md">
+                    <div className="space-y-1.5">
+                      <Badge className="bg-amber-500/15 text-amber-500 border-amber-500/30 text-[9px] font-black uppercase tracking-widest">
+                        Manual Payment Mode Live
+                      </Badge>
+                      <h4 className="text-lg font-black italic uppercase tracking-tighter">
+                        Manual Receipt Verification
+                      </h4>
+                      <p className="text-xs text-muted-foreground max-w-md">
+                        Review pending MTN MoMo receipt screenshots, verify VBC reference codes, and approve or reject credit top-ups.
+                      </p>
+                    </div>
+                    <Link href="/admin/payments" className="w-full sm:w-auto shrink-0">
+                      <Button className="w-full sm:w-auto h-12 px-6 rounded-2xl bg-primary text-white font-black uppercase text-xs tracking-wider gap-2">
+                        <CreditCard className="h-4 w-4" />
+                        Open Payments Review
+                      </Button>
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="py-16 px-6 flex flex-col items-center text-center gap-3 bg-card/40 rounded-3xl border border-dashed border-border">
+                    <ShieldCheck className="h-10 w-10 text-amber-500/60" />
+                    <p className="text-xs font-black uppercase tracking-widest text-foreground">
+                      Manual Payment Verification
+                    </p>
+                    <p className="text-xs text-muted-foreground max-w-sm">
+                      Inbound payment receipt approvals are restricted to Super Admin.
+                    </p>
+                  </div>
+                )
               )}
             </div>
           )}
@@ -1540,157 +1462,135 @@ export default function AdminDashboard() {
                   ))}
                 </div>
 
-                {/* Search + Filter */}
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <div className="relative flex-1">
-                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      value={oversightSearch}
-                      onChange={e => setOversightSearch(e.target.value)}
-                      placeholder={
-                        oversightSubTab === 'payments'
-                          ? "Search user, admin name, package, or ref code..."
-                          : oversightSubTab === 'withdrawals'
+                {/* Search + Filter (for Withdrawals & Restricted Users) */}
+                {oversightSubTab !== 'payments' && (
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <div className="relative flex-1">
+                      <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        value={oversightSearch}
+                        onChange={e => setOversightSearch(e.target.value)}
+                        placeholder={
+                          oversightSubTab === 'withdrawals'
                             ? "Search user, admin name, account name, number, or method..."
                             : "Search user, email, reason, or blocking admin..."
-                      }
-                      className="pl-10 h-11 bg-secondary/30 border-none rounded-2xl font-bold"
-                    />
+                        }
+                        className="pl-10 h-11 bg-secondary/30 border-none rounded-2xl font-bold"
+                      />
+                    </div>
+                    <div className="flex gap-1 bg-secondary/40 p-1.5 rounded-2xl shrink-0 overflow-x-auto">
+                      {(oversightSubTab === 'restricted'
+                        ? [
+                            { id: 'ALL', label: 'All' },
+                            { id: 'banned', label: 'Banned' },
+                            { id: 'suspended', label: 'Suspended' },
+                          ]
+                        : [
+                            { id: 'ALL', label: 'All' },
+                            { id: 'APPROVED', label: 'Approved' },
+                            { id: 'REJECTED', label: 'Rejected' },
+                            { id: 'PENDING', label: 'Pending' },
+                          ]
+                      ).map(opt => (
+                        <button
+                          key={opt.id}
+                          onClick={() => setOversightStatusFilter(opt.id)}
+                          className={cn(
+                            "px-3.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wide transition-all",
+                            oversightStatusFilter === opt.id ? "bg-white dark:bg-card text-primary shadow-sm" : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex gap-1 bg-secondary/40 p-1.5 rounded-2xl shrink-0 overflow-x-auto">
-                    {(oversightSubTab === 'restricted'
-                      ? [
-                          { id: 'ALL', label: 'All' },
-                          { id: 'banned', label: 'Banned' },
-                          { id: 'suspended', label: 'Suspended' },
-                        ]
-                      : [
-                          { id: 'ALL', label: 'All' },
-                          { id: 'APPROVED', label: 'Approved' },
-                          { id: 'REJECTED', label: 'Rejected' },
-                          { id: 'PENDING', label: 'Pending' },
-                        ]
-                    ).map(opt => (
-                      <button
-                        key={opt.id}
-                        onClick={() => setOversightStatusFilter(opt.id)}
-                        className={cn(
-                          "px-3.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wide transition-all",
-                          oversightStatusFilter === opt.id ? "bg-white dark:bg-card text-primary shadow-sm" : "text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                )}
 
-                {isLoadingOversight && !oversightData ? (
+                {isLoadingOversight && !oversightData && oversightSubTab !== 'payments' ? (
                   <div className="flex flex-col items-center justify-center py-24 gap-3">
                     <Loader2 className="h-8 w-8 animate-spin text-primary" />
                     <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Loading oversight ledger...</p>
                   </div>
                 ) : (
                   <>
-                    {/* PAYMENTS LIST */}
+                    {/* PAYMENTS LIST — Manual Payments when WIN_ENABLED=false; WIN panel when WIN_ENABLED=true */}
                     {oversightSubTab === 'payments' && (
-                      <div className="space-y-4">
-                        {payments.length === 0 ? (
-                          <div className="py-16 text-center bg-card/30 rounded-3xl border border-dashed border-border text-xs font-black uppercase tracking-widest text-muted-foreground/50">
-                            No matching payment records
-                          </div>
-                        ) : payments.map((p: any) => {
-                          const statusBadge =
-                            p.status === 'APPROVED' ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20' :
-                            p.status === 'REJECTED' ? 'bg-destructive/15 text-destructive border-destructive/20' :
-                            'bg-amber-500/15 text-amber-400 border-amber-500/20';
-                          return (
-                            <div key={p.$id} className="bg-card border border-border rounded-[2rem] p-5 space-y-4 shadow-md">
-                              <div className="flex items-start justify-between gap-3 flex-wrap">
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <Avatar className="h-12 w-12 border border-border rounded-2xl shrink-0">
-                                    <AvatarImage src={p.userAvatar} />
-                                    <AvatarFallback className="font-black rounded-2xl">{(p.userName || p.username || '?')[0]?.toUpperCase()}</AvatarFallback>
-                                  </Avatar>
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                      <p className="font-black text-sm truncate">{p.userName}</p>
-                                      {p.userVerified && <CheckCircle2 className="h-3.5 w-3.5 text-primary fill-primary shrink-0" />}
-                                    </div>
-                                    <p className="text-[11px] font-bold text-muted-foreground">@{p.username || 'unknown'}</p>
-                                    {p.createdAt && <p className="text-[10px] text-muted-foreground/60">{new Date(p.createdAt).toLocaleString()}</p>}
-                                  </div>
-                                </div>
-                                <Badge className={cn("text-[9px] font-black uppercase border px-3 py-1", statusBadge)}>{p.status}</Badge>
-                              </div>
-
-                              {/* Admin Attribution Banner */}
-                              <div className={cn(
-                                "rounded-2xl px-4 py-3 border flex items-center justify-between gap-2 flex-wrap",
-                                p.status === 'APPROVED' ? "bg-emerald-500/10 border-emerald-500/20" :
-                                p.status === 'REJECTED' ? "bg-destructive/10 border-destructive/20" :
-                                "bg-amber-500/10 border-amber-500/20"
-                              )}>
-                                <div className="flex items-center gap-2 text-xs font-bold">
-                                  {p.status === 'APPROVED' ? <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" /> :
-                                   p.status === 'REJECTED' ? <XCircle className="h-4 w-4 text-destructive shrink-0" /> :
-                                   <Clock className="h-4 w-4 text-amber-400 shrink-0" />}
-                                  <span>
-                                    {p.status === 'APPROVED' && (p.reviewedByName ? `Accepted by ${p.reviewedByName}${p.reviewedByUsername ? ` (@${p.reviewedByUsername})` : ''}` : 'Accepted (Admin attribution not recorded on legacy entry)')}
-                                    {p.status === 'REJECTED' && (p.reviewedByName ? `Rejected by ${p.reviewedByName}${p.reviewedByUsername ? ` (@${p.reviewedByUsername})` : ''}` : 'Rejected (Admin attribution not recorded on legacy entry)')}
-                                    {p.status === 'PENDING' && 'Awaiting Financial Admin review'}
-                                  </span>
-                                </div>
-                                {p.reviewedAt && (
-                                  <span className="text-[10px] font-bold text-muted-foreground">{new Date(p.reviewedAt).toLocaleString()}</span>
-                                )}
-                              </div>
-
-                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                <div className="bg-secondary/30 rounded-2xl p-3">
-                                  <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">Package</p>
-                                  <p className="font-black text-xs mt-0.5 truncate">{p.packageName}</p>
-                                </div>
-                                <div className="bg-secondary/30 rounded-2xl p-3">
-                                  <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">Paid</p>
-                                  <p className="font-black text-xs mt-0.5">{p.currency === 'USD' ? '$' : 'L$'}{p.amount} {p.currency}</p>
-                                </div>
-                                <div className="bg-secondary/30 rounded-2xl p-3">
-                                  <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">Credited</p>
-                                  <p className="font-black text-xs mt-0.5 text-primary">{Number(p.coinAmount || 0).toLocaleString()} {p.coinType}</p>
-                                </div>
-                                <div className="bg-secondary/30 rounded-2xl p-3">
-                                  <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">Ref Code</p>
-                                  <p className="font-mono font-black text-xs mt-0.5 truncate">{p.code || '—'}</p>
-                                </div>
-                              </div>
-
-                              {p.rejectionReason && (
-                                <div className="bg-destructive/10 border border-destructive/20 rounded-2xl p-3">
-                                  <p className="text-[9px] font-black uppercase tracking-widest text-destructive">Rejection Reason</p>
-                                  <p className="text-xs font-medium mt-0.5">{p.rejectionReason}</p>
-                                </div>
-                              )}
-
-                              {p.screenshotUrl ? (
-                                <div
-                                  onClick={() => setSelectedReceipt(p.screenshotUrl)}
-                                  className="relative w-full h-56 rounded-2xl overflow-hidden border border-border cursor-zoom-in group bg-black/20"
-                                >
-                                  <img src={p.screenshotUrl} alt="Payment Screenshot" referrerPolicy="no-referrer" className="w-full h-full object-contain" />
-                                  <div className="absolute bottom-2 right-2 bg-black/75 text-white text-[10px] font-black uppercase px-3 py-1.5 rounded-xl flex items-center gap-1.5 group-hover:bg-primary transition-colors">
-                                    <Eye className="h-3.5 w-3.5" /> Zoom Screenshot
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="rounded-2xl bg-secondary/20 border border-dashed border-border py-4 text-center text-[10px] font-black uppercase text-muted-foreground/50">
-                                  No payment screenshot attached
-                                </div>
-                              )}
+                      winEnabled ? (
+                        // WIN - DISABLED UNTIL APPROVED - Set WIN_ENABLED=true to enable
+                        <WinAggregatorAdminPanel />
+                      ) : (
+                        <div className="space-y-4">
+                          <div className="flex items-center justify-between gap-3 flex-wrap bg-card border border-border rounded-3xl p-4">
+                            <div>
+                              <p className="text-sm font-black italic uppercase tracking-tight">
+                                Manual Payments Ledger ({payments.length})
+                              </p>
+                              <p className="text-[11px] font-bold text-muted-foreground">
+                                Approve or reject pending receipts in Manual Payments Review.
+                              </p>
                             </div>
-                          );
-                        })}
-                      </div>
+                            <Link href="/admin/payments">
+                              <Button className="h-10 rounded-xl bg-primary text-white font-black uppercase text-[10px] tracking-wider gap-1.5">
+                                <CreditCard className="h-3.5 w-3.5" /> Open /admin/payments
+                              </Button>
+                            </Link>
+                          </div>
+
+                          {payments.length === 0 ? (
+                            <div className="py-16 text-center bg-card/30 rounded-3xl border border-dashed border-border text-xs font-black uppercase tracking-widest text-muted-foreground/50">
+                              No matching manual payment records
+                            </div>
+                          ) : payments.map((p: any) => {
+                            const statusBadge =
+                              p.status === 'APPROVED' ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20' :
+                              p.status === 'REJECTED' ? 'bg-destructive/15 text-destructive border-destructive/20' :
+                              'bg-amber-500/15 text-amber-400 border-amber-500/20';
+                            return (
+                              <div key={p.$id} className="bg-card border border-border rounded-[2rem] p-5 space-y-3 shadow-md">
+                                <div className="flex items-start justify-between gap-3 flex-wrap">
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <Avatar className="h-11 w-11 border border-border rounded-2xl shrink-0">
+                                      <AvatarImage src={p.userAvatar} />
+                                      <AvatarFallback className="font-black rounded-2xl">{(p.userName || p.username || '?')[0]?.toUpperCase()}</AvatarFallback>
+                                    </Avatar>
+                                    <div className="min-w-0">
+                                      <p className="font-black text-sm truncate">{p.userName} (@{p.username || 'user'})</p>
+                                      <p className="text-[11px] font-bold text-muted-foreground">
+                                        {p.network || 'MTN MoMo'} · {p.code || p.$id} · {p.packageName}
+                                      </p>
+                                      {p.createdAt && <p className="text-[10px] text-muted-foreground/60">{new Date(p.createdAt).toLocaleString()}</p>}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <Badge variant="outline" className="text-[9px] font-black uppercase">
+                                      {p.amountPaid} {p.currency}
+                                    </Badge>
+                                    <Badge className={cn("text-[9px] font-black uppercase border px-3 py-1", statusBadge)}>
+                                      {p.status}
+                                    </Badge>
+                                  </div>
+                                </div>
+                                <div className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
+                                  <span className="font-bold text-muted-foreground">
+                                    +{Number(p.credits || 0).toLocaleString()} C
+                                    {p.reviewedByName ? ` · Reviewed by ${p.reviewedByName}` : ''}
+                                  </span>
+                                  {p.screenshotUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedReceipt(p.screenshotUrl)}
+                                      className="text-[10px] font-black uppercase text-primary hover:underline flex items-center gap-1"
+                                    >
+                                      <Eye className="h-3.5 w-3.5" /> View Receipt
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )
                     )}
 
                     {/* WITHDRAWALS LIST */}
@@ -3876,6 +3776,12 @@ export default function AdminDashboard() {
             </Link>
           )}
           {isSuper && (
+            <Link href="/admin/payments" className="flex flex-col items-center gap-1 px-3 py-2 rounded-xl transition-all shrink-0 min-w-[56px] text-amber-400 hover:text-amber-300 hover:bg-amber-500/10">
+              <CreditCard className="h-5 w-5" />
+              <span className="text-[8px] font-black uppercase tracking-wide leading-none">Payments</span>
+            </Link>
+          )}
+          {isSuper && (
             <Link href="/admin/financial-monitor" className="flex flex-col items-center gap-1 px-3 py-2 rounded-xl transition-all shrink-0 min-w-[56px] text-violet-400 hover:text-violet-300 hover:bg-violet-500/10">
               <Users className="h-5 w-5" />
               <span className="text-[8px] font-black uppercase tracking-wide leading-none">Fin. Mon.</span>
@@ -4101,45 +4007,6 @@ export default function AdminDashboard() {
               className={`flex-1 h-12 rounded-2xl font-black uppercase text-[10px] ${withdrawalActionTarget?.action === 'APPROVED' ? 'bg-green-600 hover:bg-green-500 text-white' : 'bg-destructive text-white hover:bg-destructive/80'}`}
             >
               {isProcessingWithdrawal ? <Loader2 className="h-4 w-4 animate-spin" /> : (withdrawalActionTarget?.action === 'APPROVED' ? 'Confirm Approval' : 'Confirm Rejection')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Payment Approve/Reject Dialog */}
-      <Dialog open={!!paymentActionTarget} onOpenChange={(o) => { if (!o) setPaymentActionTarget(null); }}>
-        <DialogContent className="bg-card border-border rounded-[2.5rem] max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-black italic uppercase tracking-tighter">
-              {paymentActionTarget?.action === 'APPROVED' ? 'Approve Payment' : 'Reject Payment'}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <p className="text-sm text-muted-foreground">
-              {paymentActionTarget?.action === 'APPROVED'
-                ? 'Confirm this payment screenshot is valid and approve the top-up.'
-                : 'Provide a reason for rejecting this payment request.'}
-            </p>
-            {paymentActionTarget?.action === 'REJECTED' && (
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Rejection Reason</Label>
-                <Textarea
-                  value={paymentRejectReason}
-                  onChange={(e) => setPaymentRejectReason(e.target.value)}
-                  placeholder="e.g. Screenshot is unclear, invalid reference..."
-                  className="bg-secondary/30 border-none rounded-2xl resize-none min-h-[80px]"
-                />
-              </div>
-            )}
-          </div>
-          <DialogFooter className="flex gap-3">
-            <Button variant="ghost" className="flex-1 h-12 rounded-2xl font-black uppercase text-[10px]" onClick={() => setPaymentActionTarget(null)}>Cancel</Button>
-            <Button
-              disabled={isProcessingPayment || (paymentActionTarget?.action === 'REJECTED' && !paymentRejectReason.trim())}
-              onClick={handleConfirmPayment}
-              className={`flex-1 h-12 rounded-2xl font-black uppercase text-[10px] ${paymentActionTarget?.action === 'APPROVED' ? 'bg-green-600 hover:bg-green-500 text-white' : 'bg-destructive text-white hover:bg-destructive/80'}`}
-            >
-              {isProcessingPayment ? <Loader2 className="h-4 w-4 animate-spin" /> : (paymentActionTarget?.action === 'APPROVED' ? 'Confirm Approval' : 'Confirm Rejection')}
             </Button>
           </DialogFooter>
         </DialogContent>

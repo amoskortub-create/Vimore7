@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
+import { WinAggregatorAdminPanel } from '@/components/admin/winaggregator-panel';
 
 type MonitorTab = 'admins' | 'payments' | 'payouts';
 
@@ -67,7 +68,7 @@ const STATUS_ICON: Record<string, typeof Clock> = {
   REJECTED: XCircle,
 };
 
-export default function FinancialMonitorPage() {
+export default function FinancialMonitorPage({ winEnabled = false }: { winEnabled?: boolean } = {}) {
   const { currentUser } = usePosts();
   const { toast } = useToast();
 
@@ -185,15 +186,8 @@ export default function FinancialMonitorPage() {
     );
   }
 
-  const pendingPayments = paymentRequests.filter(p => p.status === 'PENDING');
   const pendingWithdrawals = withdrawalRequests.filter(w => w.status === 'PENDING');
-  const totalPending = pendingPayments.length + pendingWithdrawals.length;
-
-  const coinIcon = (type: string) => {
-    if (type === 'Credit') return <Gem className="w-3.5 h-3.5 text-cyan-400" />;
-    if (type === 'Star') return <Star className="w-3.5 h-3.5 text-amber-400" />;
-    return <Coins className="w-3.5 h-3.5 text-yellow-400" />;
-  };
+  const totalPending = pendingWithdrawals.length;
 
   return (
     <div className="min-h-screen bg-[#050505] text-white">
@@ -233,8 +227,10 @@ export default function FinancialMonitorPage() {
             <span className="text-[11px] font-black text-white/70">{financialAdmins.length} Financial Admins</span>
           </div>
           <div className="flex items-center gap-2 bg-white/5 rounded-xl px-3 py-2 shrink-0">
-            <CreditCard className="w-3.5 h-3.5 text-amber-400" />
-            <span className="text-[11px] font-black text-amber-400">{pendingPayments.length} Pending Payments</span>
+            <CreditCard className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="text-[11px] font-black text-emerald-400">
+              {paymentRequests.length} {winEnabled ? "Gateway Logs" : "Manual Payments"}
+            </span>
           </div>
           <div className="flex items-center gap-2 bg-white/5 rounded-xl px-3 py-2 shrink-0">
             <ArrowDownCircle className="w-3.5 h-3.5 text-cyan-400" />
@@ -257,7 +253,7 @@ export default function FinancialMonitorPage() {
         <div className="flex gap-1 -mb-px overflow-x-auto scrollbar-hide">
           {([
             { id: 'admins', label: 'Financial Admins', icon: Users, count: financialAdmins.length },
-            { id: 'payments', label: 'Payment Requests', icon: CreditCard, count: pendingPayments.length },
+            { id: 'payments', label: winEnabled ? 'MTN MoMo Gateway' : 'Manual Payments', icon: CreditCard, count: paymentRequests.length },
             { id: 'payouts', label: 'Payout Requests', icon: ArrowDownCircle, count: pendingWithdrawals.length },
           ] as const).map(tab => (
             <button
@@ -395,91 +391,69 @@ export default function FinancialMonitorPage() {
               </div>
             )}
 
-            {/* ── Payment Requests tab ── */}
+            {/* ── Payments tab (Manual when WIN_ENABLED=false; WIN panel when WIN_ENABLED=true) ── */}
             {activeTab === 'payments' && (
-              <div className="space-y-4">
-                <div>
-                  <h2 className="text-xl font-black italic uppercase tracking-tighter">Payment Requests</h2>
-                  <p className="text-xs text-white/30 mt-0.5">{paymentRequests.length} total · {pendingPayments.length} pending</p>
-                </div>
+              winEnabled ? (
+                // WIN - DISABLED UNTIL APPROVED - Set WIN_ENABLED=true to enable
+                <WinAggregatorAdminPanel />
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div>
+                      <h2 className="text-xl font-black italic uppercase tracking-tighter">
+                        Manual Payments
+                      </h2>
+                      <p className="text-xs text-white/40 mt-0.5">
+                        {paymentRequests.length} recorded requests · Manage pending screenshots in Manual Payments Review
+                      </p>
+                    </div>
+                    <Link href="/admin/payments">
+                      <Button className="h-10 rounded-xl bg-primary text-white font-black uppercase text-[10px] tracking-wider">
+                        Open Review Queue →
+                      </Button>
+                    </Link>
+                  </div>
 
-                <div className="space-y-3">
                   {paymentRequests.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-20 gap-4">
                       <div className="h-16 w-16 rounded-2xl bg-white/5 flex items-center justify-center">
                         <CreditCard className="w-8 h-8 text-white/20" />
                       </div>
-                      <p className="text-white/30 text-sm font-bold">No payment requests yet</p>
+                      <p className="text-white/30 text-sm font-bold">No manual payment requests yet</p>
                     </div>
-                  ) : paymentRequests.map(req => {
-                    const StatusIcon = STATUS_ICON[req.status] || Clock;
-                    return (
-                      <div
-                        key={req.$id}
-                        className={cn(
-                          'bg-white/5 border rounded-2xl p-4 transition-all hover:bg-white/8',
-                          req.status === 'PENDING' ? 'border-amber-500/20' : 'border-white/8'
-                        )}
-                      >
-                        <div className="flex items-start gap-3">
-                          <div className="h-9 w-9 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
-                            <CreditCard className="w-4 h-4 text-primary" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-start justify-between gap-2 flex-wrap">
-                              <div>
-                                <p className="font-black text-sm">@{req.username}</p>
-                                <p className="text-white/40 text-xs font-bold">{req.packageName}</p>
-                              </div>
-                              <Badge className={cn('border text-[9px] font-black uppercase tracking-widest flex items-center gap-1 shrink-0', STATUS_STYLE[req.status] || STATUS_STYLE.PENDING)}>
-                                <StatusIcon className="w-2.5 h-2.5" />
-                                {req.status}
-                              </Badge>
-                            </div>
-                            <div className="flex items-center gap-3 mt-2 flex-wrap">
-                              <div className="flex items-center gap-1.5 bg-white/5 rounded-lg px-2 py-1">
-                                <span className="text-[10px] text-white/50 font-bold">${req.amount} {req.currency}</span>
-                              </div>
-                              <div className="flex items-center gap-1.5 bg-white/5 rounded-lg px-2 py-1">
-                                {coinIcon(req.coinType)}
-                                <span className="text-[10px] text-white/50 font-bold">{fmt(req.coinAmount)} {req.coinType}</span>
-                              </div>
-                              {req.code && (
-                                <div className="flex items-center gap-1.5 bg-white/5 rounded-lg px-2 py-1">
-                                  <span className="text-[10px] text-white/50 font-mono font-bold">Ref: {req.code}</span>
-                                </div>
-                              )}
-                              <span className="text-[9px] text-white/25 font-bold">{timeAgo(req.createdAt)}</span>
-                            </div>
-                            {req.status !== 'PENDING' && req.reviewedByName && (
-                              <p className="text-[10px] font-bold text-emerald-400 mt-2">
-                                {req.status === 'APPROVED' ? 'Accepted' : 'Rejected'} by {req.reviewedByName}
-                                {req.reviewedByUsername ? ` (@${req.reviewedByUsername})` : ''}
-                                {req.reviewedAt ? ` · ${new Date(req.reviewedAt).toLocaleString()}` : ''}
+                  ) : (
+                    <div className="space-y-3">
+                      {paymentRequests.map((pr) => {
+                        const StatusIcon = STATUS_ICON[pr.status] || Clock;
+                        return (
+                          <div
+                            key={pr.$id}
+                            className="bg-white/5 border border-white/8 rounded-2xl p-4 flex items-center justify-between gap-3 flex-wrap"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-black text-sm">
+                                @{pr.username || 'user'} · {pr.packageName}
                               </p>
-                            )}
-                            {req.rejectionReason && (
-                              <p className="text-[10px] text-red-400 mt-1">Reason: {req.rejectionReason}</p>
-                            )}
-                          </div>
-                        </div>
-                        {req.screenshotUrl && (
-                          <div className="mt-3 pt-3 border-t border-white/5 flex items-center gap-2">
-                            <a
-                              href={req.screenshotUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[10px] font-black text-primary hover:underline uppercase tracking-widest"
+                              <p className="text-[11px] text-white/50 font-bold mt-0.5">
+                                {pr.network || 'MTN MoMo'} · {pr.code || pr.$id} · {pr.amountPaid} {pr.currency}
+                              </p>
+                            </div>
+                            <Badge
+                              className={cn(
+                                'border text-[9px] font-black uppercase tracking-widest flex items-center gap-1',
+                                STATUS_STYLE[pr.status] || STATUS_STYLE.PENDING
+                              )}
                             >
-                              View Screenshot →
-                            </a>
+                              <StatusIcon className="w-2.5 h-2.5" />
+                              {pr.status}
+                            </Badge>
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              </div>
+              )
             )}
 
             {/* ── Payout Requests tab ── */}

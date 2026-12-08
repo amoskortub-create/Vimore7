@@ -52,7 +52,7 @@ const PulseBadge = ({ count }: { count: number }) => {
 export function SubHeader() {
   const pathname = usePathname();
   const router = useRouter();
-  const { setSearchOpen, currentUser = { name: "Guest", avatar: "", goldBalance: 0, diamondBalance: 0, starBalance: 0, isVerified: false }, settings, receivedRequestUsernames, withdrawalHistory, paymentRequests, reports, tickets, triggerHaptic } = usePosts();
+  const { setSearchOpen, currentUser = { name: "Guest", avatar: "", goldBalance: 0, diamondBalance: 0, starBalance: 0, isVerified: false }, settings, receivedRequestUsernames, withdrawalHistory, reports, tickets, triggerHaptic } = usePosts();
   const { categoryPulses = { HOME: 0, FRIENDS: 0, MUSIC: 0, MESSAGES: 0, ADMIN: 0 }, clearPulse } = useNotifications();
   const pendingRequests = receivedRequestUsernames?.size || 0;
   const { t } = useTranslation();
@@ -81,7 +81,6 @@ export function SubHeader() {
 
   const staticAdminCount = isAdmin
     ? ((withdrawalHistory as any[])?.filter((w) => String(w.status || '').toUpperCase() === 'PENDING')?.length || 0)
-      + ((paymentRequests as any[])?.filter((p) => String(p.status || '').toUpperCase() === 'PENDING')?.length || 0)
       + ((tickets as any[])?.filter((tk) => String(tk.status || '').toLowerCase() === 'open')?.length || 0)
       + ((reports as any[])?.filter((r) => ['pending', 'open'].includes(String(r.status || '').toLowerCase()))?.length || 0)
     : 0;

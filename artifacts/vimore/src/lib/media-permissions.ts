@@ -1,6 +1,6 @@
 'use client';
 
-import { BASIC_VOICE_AUDIO_CONSTRAINTS, VOICE_AUDIO_CONSTRAINTS } from '@/lib/voice-audio';
+import { BASIC_LIVE_AUDIO_CONSTRAINTS, LIVE_AUDIO_CONSTRAINTS } from '@/lib/voice-audio';
 
 export type MediaPermissionFailureReason =
   | 'denied'
@@ -89,7 +89,7 @@ export async function requestMediaPermissionsAndStream(options: {
             frameRate: { ideal: 15, max: 18 },
           }
       : false,
-    audio: audio ? VOICE_AUDIO_CONSTRAINTS : false,
+    audio: audio ? LIVE_AUDIO_CONSTRAINTS : false,
   };
 
   const tryGetStream = async (constraints: MediaStreamConstraints): Promise<MediaStream> => {
@@ -108,7 +108,7 @@ export async function requestMediaPermissionsAndStream(options: {
         await requestNativeCameraIfApplicable(video);
         stream = await tryGetStream({
           video: video ? { facingMode } : false,
-          audio: audio ? BASIC_VOICE_AUDIO_CONSTRAINTS : false,
+          audio: audio ? BASIC_LIVE_AUDIO_CONSTRAINTS : false,
         });
       } else if (
         name === 'OverconstrainedError' ||
@@ -119,7 +119,7 @@ export async function requestMediaPermissionsAndStream(options: {
         try {
           stream = await tryGetStream({
             video: video ? { facingMode } : false,
-            audio: audio ? BASIC_VOICE_AUDIO_CONSTRAINTS : false,
+            audio: audio ? BASIC_LIVE_AUDIO_CONSTRAINTS : false,
           });
         } catch {
           stream = await tryGetStream({ video: video ? { facingMode } : false, audio });

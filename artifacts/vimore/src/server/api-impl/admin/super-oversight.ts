@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Query } from 'node-appwrite';
 import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
 import { BUCKET, COL, getAvatarUrl, getFileUrl, toProxyUrl } from '@/lib/appwrite';
+import { listManualPaymentsForAdmin } from '@/lib/manual-payments';
 import { listAllDocuments, requireAdminUser } from '@/lib/server-helpers';
+import { isWinEnabled, listVimorePaymentsForAdmin } from '@/lib/vimore-pay';
 
 export async function GET(req: NextRequest) {
   const admin = await requireAdminUser(req, ['SUPER']);
@@ -12,10 +14,14 @@ export async function GET(req: NextRequest) {
 
   try {
     const db = getAdminDatabases();
+    const winEnabled = isWinEnabled();
 
-    const [users, paymentsDocs, withdrawalsDocs, banDocs] = await Promise.all([
+    const [users, gatewayData, manualData, withdrawalsDocs, banDocs] = await Promise.all([
       listAllDocuments(db, COL.USERS, [Query.orderDesc('$createdAt')], 2000),
-      listAllDocuments(db, COL.PAYMENT_REQUESTS, [Query.orderDesc('$createdAt')], 500),
+      winEnabled
+        ? listVimorePaymentsForAdmin(db).catch(() => ({ transactions: [], summary: null }))
+        : Promise.resolve({ transactions: [], summary: null }),
+      listManualPaymentsForAdmin(db).catch(() => ({ payments: [], counts: { pending: 0, approved: 0, rejected: 0, total: 0 } })),
       listAllDocuments(db, COL.WITHDRAWAL_REQUESTS, [Query.orderDesc('$createdAt')], 500),
       listAllDocuments(db, COL.USER_BANS, [Query.orderDesc('$createdAt')], 500).catch(() => []),
     ]);
@@ -71,33 +77,56 @@ export async function GET(req: NextRequest) {
       };
     };
 
-    const payments = paymentsDocs.map((doc: any) => {
-      const requester = getUserSummary(doc.user_id, doc.username);
-      const reviewer = resolveAdminInfo(doc.reviewed_by_id, doc.reviewed_by, doc.reviewed_by_name);
-      return {
-        $id: doc.$id,
-        createdAt: doc.$createdAt,
-        status: String(doc.status || 'PENDING').toUpperCase(),
-        userId: requester.userId,
-        userName: doc.name || requester.name,
-        username: doc.username || requester.username,
-        userAvatar: requester.avatar,
-        userVerified: requester.isVerified,
-        packageName: doc.package_name || doc.message || 'Credit Package',
-        amount: Number(doc.amount || 0),
-        currency: doc.currency || 'USD',
-        coinType: doc.coin_type || 'Credit',
-        coinAmount: Number(doc.coin_amount || 0),
-        code: doc.code || '',
-        screenshotId: doc.screenshot_id || '',
-        screenshotUrl: doc.screenshot_id ? getFileUrl(BUCKET.PAYMENT_SCREENSHOTS, doc.screenshot_id) : '',
-        rejectionReason: doc.rejection_reason || '',
-        reviewedByName: reviewer.reviewedByName,
-        reviewedByUsername: reviewer.reviewedByUsername,
-        reviewedById: reviewer.reviewedById,
-        reviewedAt: doc.reviewed_at || null,
-      };
-    });
+    const winPayments = winEnabled
+      ? (gatewayData.transactions || []).map((tx: any) => {
+          const requester = getUserSummary(tx.userId, tx.username);
+          return {
+            $id: tx.$id,
+            createdAt: tx.createdAt,
+            status: tx.status,
+            userId: requester.userId,
+            userName: requester.name,
+            username: tx.username || requester.username,
+            userAvatar: requester.avatar,
+            userVerified: requester.isVerified,
+            packageName: tx.packageName,
+            credits: tx.credits,
+            amountPaid: tx.amountPaid,
+            netReceived: tx.netReceived,
+            currency: tx.currency,
+            maskedMsisdn: tx.maskedMsisdn,
+            referenceId: tx.referenceId,
+            externalID: tx.externalID,
+            failureReason: tx.failureReason || '',
+          };
+        })
+      : [];
+
+    const manualPayments = (manualData.payments || []).map((mp) => ({
+      $id: mp.$id,
+      createdAt: mp.createdAt,
+      status: mp.status,
+      userId: mp.userId,
+      userName: mp.userName,
+      username: mp.username,
+      userAvatar: mp.userAvatar,
+      userVerified: mp.userVerified,
+      packageName: mp.packageName,
+      credits: mp.credits,
+      amountPaid: mp.amount,
+      netReceived: mp.amount,
+      currency: mp.currency,
+      network: mp.network,
+      phone: mp.phone,
+      code: mp.refCode,
+      screenshotUrl: mp.screenshotUrl,
+      reviewedByName: mp.reviewedByName,
+      reviewedByUsername: mp.reviewedBy,
+      reviewedAt: mp.reviewedAt,
+      failureReason: mp.rejectionReason || '',
+    }));
+
+    const payments = winEnabled ? [...manualPayments, ...winPayments] : manualPayments;
 
     const withdrawals = withdrawalsDocs.map((doc: any) => {
       const requester = getUserSummary(doc.user_id, doc.username);

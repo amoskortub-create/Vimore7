@@ -296,7 +296,7 @@ export default function MarketplaceChatPage() {
       if (typeof MediaRecorder === "undefined") {
         throw new Error("Voice recording is not supported on this device.");
       }
-      setNativeVoiceCaptureMode(true, false);
+      setNativeVoiceCaptureMode(false, false);
       const rawStream = await getCleanVoiceStream();
       rawStreamRef.current = rawStream;
       const { stream: cleanStream, cleanup } = createCleanVoiceStream(rawStream);

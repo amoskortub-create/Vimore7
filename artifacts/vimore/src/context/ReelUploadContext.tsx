@@ -2,6 +2,7 @@
 import React, { createContext, useContext, useState, useCallback, useRef } from 'react';
 import { BUCKET, ID } from '@/lib/appwrite';
 import { uploadLargeViaClient, uploadViaClient } from '@/lib/upload';
+import { VIDEO_UPLOAD_CHUNK_SIZE } from '@/lib/chunked-upload';
 import { authFetch } from '@/lib/auth-fetch';
 import {
   validateAndCompressVideo,
@@ -173,7 +174,7 @@ export function ReelUploadProvider({ children }: { children: React.ReactNode }) 
 
       if (signal.aborted) throw new Error('Upload cancelled');
 
-      // ── STEP 3: Upload video in 7 MB chunks with live XHR progress & resume ──
+      // ── STEP 3: Upload video in 20 MB chunks with live XHR progress & resume ──
       if (!existingResume?.uploadedDone) {
         const resumePct = videoFile.size > 0 ? Math.round(20 + (initialOffset / videoFile.size) * 58) : 20;
         setJob(j => j ? {
@@ -184,6 +185,7 @@ export function ReelUploadProvider({ children }: { children: React.ReactNode }) 
         } : j);
 
         const uploadedId = await uploadLargeViaClient(videoFile, BUCKET.REEL_MEDIA, videoFileId, {
+          chunkSize: VIDEO_UPLOAD_CHUNK_SIZE,
           signal,
           initialOffset,
           onChunkUploaded: (nextOffset, resolvedId) => {

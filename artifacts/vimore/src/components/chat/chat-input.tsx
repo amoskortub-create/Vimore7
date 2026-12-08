@@ -185,7 +185,7 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
 
     try {
       triggerHaptic(20);
-      setNativeVoiceCaptureMode(true, false);
+      setNativeVoiceCaptureMode(false, false);
       const rawStream = await getCleanVoiceStream();
       streamRef.current = rawStream;
       setMicPermission('granted');

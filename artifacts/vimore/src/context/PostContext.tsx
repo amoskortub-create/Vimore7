@@ -289,7 +289,6 @@ interface PostContextType {
   targetUserForGift: User | null;
   activeCommentPostId: string | null;
   settings: AppSettings;
-  gatewaySettings: any;
   stories: any[];
   campaigns: any[];
   reports: any[];
@@ -302,9 +301,7 @@ interface PostContextType {
   adStats: any;
   intelligenceMetrics: any;
   withdrawalHistory: any[];
-  paymentRequests: any[];
   referralLink: string;
-  pendingTransaction: any;
   activeSubscriptions: Set<string>;
   chatMessages: Record<string, ChatMessage[]>;
   login: (identifier: string, p: string) => Promise<{ success: boolean; message?: string; requiresVerification?: boolean }>;
@@ -360,11 +357,7 @@ interface PostContextType {
   togglePinPost: (postId: string) => Promise<void>;
   archivePost: (postId: string) => Promise<void>;
   addAuditLog: (action: string, details: string) => Promise<void>;
-  initiateTransaction: (data: any) => void;
-  cancelTransaction: () => void;
-  createPaymentRequest: (screenshot: string) => Promise<void>;
-  approvePaymentRequest: (id: string) => Promise<void>;
-  rejectPaymentRequest: (id: string, reason?: string) => Promise<void>;
+  applyCreditBalanceUpdate: (newBalance: number) => void;
   recordWithdrawal: (node: any) => Promise<void>;
   processWithdrawal: (id: string, status: 'APPROVED' | 'REJECTED', adminMessage?: string, proofImageUrl?: string) => Promise<void>;
   verifyUser: (cost: number, currency: 'DIAMOND' | 'STAR') => Promise<void>;
@@ -461,13 +454,6 @@ const INITIAL_SETTINGS: AppSettings = {
   ldMultiplier: 190, isMusicEnabled: true, isGiftingEnabled: true,
   isAiVerificationActive: true, isSensitivityFilterActive: false,
   autoTranslate: true, pushSocialAlerts: true, pushMessageAlerts: true, isPrivateAccount: false,
-};
-
-const OFFICIAL_GATEWAY = {
-  orangeName: "Amos Kortu",
-  orangeNumber: "+231778451835",
-  mtnName: "Amos Kortu",
-  mtnNumber: "+231889322188",
 };
 
 function mapDocToUser(authUser: Models.User<Models.Preferences>, doc: Models.Document): User {
@@ -798,7 +784,6 @@ export function PostProvider({ children }: { children: ReactNode }) {
   const [stories, setStoriesState] = useState<any[]>([]);
   const [chatMessages, setChatMessages] = useState<Record<string, ChatMessage[]>>({});
   const [campaigns, setCampaignsState] = useState<any[]>([]);
-  const [paymentRequests, setPaymentRequests] = useState<any[]>([]);
   const [withdrawalHistory, setWithdrawalHistory] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
@@ -861,7 +846,6 @@ export function PostProvider({ children }: { children: ReactNode }) {
   const [targetUserForGift, setTargetUserForGiftState] = useState<User | null>(null);
   const [liveGiftContext, setLiveGiftContextState] = useState<{ liveId: string; onSuccess?: (result: any) => void } | null>(null);
   const [activeCommentPostId, setActiveCommentPostIdState] = useState<string | null>(null);
-  const [pendingTransaction, setPendingTransactionState] = useState<any>(null);
   const [mutedUserNames, setMutedUserNames] = useState<string[]>([]);
 
   const triggerHaptic = useCallback((intensity: number = 10) => {
@@ -2745,7 +2729,6 @@ export function PostProvider({ children }: { children: ReactNode }) {
       if (Array.isArray(data.reports)) setReports(data.reports);
       if (Array.isArray(data.tickets)) setTickets(data.tickets);
       if (Array.isArray(data.campaigns)) setCampaignsState(data.campaigns);
-      if (Array.isArray(data.paymentRequests)) setPaymentRequests(data.paymentRequests);
       if (Array.isArray(data.withdrawalHistory)) setWithdrawalHistory(data.withdrawalHistory);
       if (Array.isArray(data.auditLogs)) setAuditLogs(data.auditLogs);
       if (Array.isArray(data.staff)) setStaff(data.staff.map(mapProfileDocToUser));
@@ -4164,123 +4147,10 @@ export function PostProvider({ children }: { children: ReactNode }) {
     } catch (err) { logAppwriteError('addAuditLog', err); }
   }, [currentUser]);
 
-  const createPaymentRequest = useCallback(async (screenshotUrl: string) => {
-    if (!currentUser) return;
-
-    let screenshotFileId: string;
-    if (screenshotUrl.startsWith('data:')) {
-      const arr = screenshotUrl.split(',');
-      const mime = arr[0].match(/:(.*?);/)?.[1] || 'image/jpeg';
-      const bstr = atob(arr[1]);
-      let n = bstr.length;
-      const u8arr = new Uint8Array(n);
-      while (n--) u8arr[n] = bstr.charCodeAt(n);
-      const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
-      const file = new File([u8arr], `receipt.${ext}`, { type: mime });
-      const { uploadViaClient } = await import('@/lib/upload');
-      screenshotFileId = await uploadViaClient(file, BUCKET.PAYMENT_SCREENSHOTS);
-    } else {
-      screenshotFileId = extractFileId(screenshotUrl) || screenshotUrl;
-    }
-
-    if (!screenshotFileId || screenshotFileId === 'upload_failed') {
-      throw new Error('Could not upload your receipt screenshot. Please try again.');
-    }
-
-    const requestPayload = {
-      user_id: currentUser.$id,
-      from_user_id: currentUser.$id,
-      to_user_id: 'platform',
-      username: currentUser.username,
-      name: currentUser.name,
-      currency: pendingTransaction?.currency || 'USD',
-      amount: parseFloat(pendingTransaction?.amount || '0'),
-      message: pendingTransaction?.packageName || '',
-      package_name: pendingTransaction?.packageName || '',
-      coin_type: pendingTransaction?.type || 'Gold',
-      coin_amount: pendingTransaction?.coinAmount || 0,
-      screenshot_id: screenshotFileId,
-      code: pendingTransaction?.code || '',
-      status: 'PENDING',
-    };
-
-    try {
-      let savedDoc: any = null;
-
-      try {
-        const res = await authFetch('/api/payment/create', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestPayload),
-        });
-        if (res.ok) {
-          const data = await res.json().catch(() => ({}));
-          if (data?.doc) savedDoc = data.doc;
-        } else if (res.status !== 404 && res.status < 500) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data?.error || `Could not submit receipt (HTTP ${res.status})`);
-        }
-      } catch (serverErr: any) {
-        if (serverErr?.message && !/failed to fetch|networkerror|load failed/i.test(serverErr.message)) {
-          throw serverErr;
-        }
-      }
-
-      if (!savedDoc) {
-        const { code: _code, ...clientDoc } = requestPayload;
-        savedDoc = await databases.createDocument(
-          DATABASE_ID,
-          COL.PAYMENT_REQUESTS,
-          ID.unique(),
-          _code ? { ...clientDoc, code: _code } : clientDoc
-        );
-      }
-
-      const req: Record<string, any> = {
-        $id: savedDoc.$id,
-        user_id: currentUser.$id,
-        username: currentUser.username,
-        package_name: pendingTransaction?.packageName || 'Package',
-        amount: pendingTransaction?.amount || '0',
-        currency: pendingTransaction?.currency || 'USD',
-        code: pendingTransaction?.code || '',
-        screenshot_id: screenshotFileId,
-        status: 'PENDING',
-      };
-      setPaymentRequests(prev => [req, ...prev]);
-    } catch (err: any) {
-      logAppwriteError('createPaymentRequest', err);
-      throw err;
-    }
-  }, [currentUser, pendingTransaction]);
-
-  const approvePaymentRequest = async (id: string) => {
-    setPaymentRequests(prev => prev.map(r => r.$id === id ? { ...r, status: 'APPROVED' } : r));
-    const res = await authFetch('/api/payment/approve', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requestId: id }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setPaymentRequests(prev => prev.map(r => r.$id === id ? { ...r, status: 'PENDING' } : r));
-      throw new Error(data?.error || 'Approval failed');
-    }
-  };
-
-  const rejectPaymentRequest = async (id: string, reason?: string) => {
-    setPaymentRequests(prev => prev.map(r => r.$id === id ? { ...r, status: 'REJECTED', rejection_reason: reason || '' } : r));
-    const res = await authFetch('/api/payment/reject', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requestId: id, reason: reason || '' }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setPaymentRequests(prev => prev.map(r => r.$id === id ? { ...r, status: 'PENDING' } : r));
-      throw new Error(data?.error || 'Rejection failed');
-    }
-  };
+  const applyCreditBalanceUpdate = useCallback((newBalance: number) => {
+    if (!Number.isFinite(newBalance)) return;
+    setCurrentUserState(prev => prev ? { ...prev, diamondBalance: newBalance, creditBalance: newBalance } : null);
+  }, []);
 
   const recordWithdrawal = async (n: any) => {
     if (!currentUser) return;
@@ -4808,7 +4678,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
     streamedComments, addStreamedComment, clearStreamedComments,
     activeStoryIndex, selectedChatId, selectedPostId, selectedImageUrl, selectedVideoUrl,
     isSearchOpen, isGiftHubOpen, targetUserForGift, activeCommentPostId,
-    settings, gatewaySettings: OFFICIAL_GATEWAY, stories, campaigns,
+    settings, stories, campaigns,
     reports, tickets, mutedUserNames, connections, clusters, auditLogs,
     staff, adStats: (() => {
       const revenue = campaigns.reduce((sum, c) => sum + ((c.clicks || 0) * 0.05 + (c.impressions || 0) * 0.001), 0);
@@ -4826,9 +4696,9 @@ export function PostProvider({ children }: { children: ReactNode }) {
       const velocity = recentPosts > 20 ? 'HIGH' : recentPosts > 5 ? 'MEDIUM' : recentPosts > 0 ? 'LOW' : 'IDLE';
       return { sentiment, velocity };
     })(),
-    withdrawalHistory, paymentRequests,
+    withdrawalHistory,
     referralLink: (typeof window !== 'undefined' ? window.location.origin : 'https://www.vimore.cfd') + "/join/" + (currentUser?.username || "guest"),
-    pendingTransaction, activeSubscriptions, chatMessages,
+    activeSubscriptions, chatMessages,
 
     login, signup, logout, checkSession,
     resetPassword: async (userId: string, secret: string, password: string) => {
@@ -5096,9 +4966,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
     archivePost: async () => {},
     addAuditLog,
     submitTicket,
-    initiateTransaction: (d: any) => setPendingTransactionState(d),
-    cancelTransaction: () => setPendingTransactionState(null),
-    createPaymentRequest, approvePaymentRequest, rejectPaymentRequest,
+    applyCreditBalanceUpdate,
     recordWithdrawal, processWithdrawal,
     verifyUser, processGiftTransaction, unlockPost, subscribeToCreator, cancelSubscription,
     incrementShareCount: async (id: string) => {

@@ -47,7 +47,6 @@ export function GlobalRealtimeListener() {
     incrementUnreadMessageCount, decrementUnreadMessageCount,
   } = useNotifications();
   const {
-    incrementPendingPayments,
     incrementPendingWithdrawals,
     incrementOpenTickets,
   } = useAdminAlerts();
@@ -330,7 +329,6 @@ export function GlobalRealtimeListener() {
     if (!isAdmin) return;
 
     const adminChannels = [
-      `databases.${DATABASE_ID}.collections.${COL.PAYMENT_REQUESTS}.documents`,
       `databases.${DATABASE_ID}.collections.${COL.WITHDRAWAL_REQUESTS}.documents`,
       `databases.${DATABASE_ID}.collections.${COL.SUPPORT_TICKETS}.documents`,
     ];
@@ -343,19 +341,8 @@ export function GlobalRealtimeListener() {
       const isCreate = events.some(e => e.endsWith('.create'));
       const isUpdate = events.some(e => e.endsWith('.update'));
 
-      const isPaymentEvent    = events.some(e => e.includes(`.${COL.PAYMENT_REQUESTS}.`));
       const isWithdrawalEvent = events.some(e => e.includes(`.${COL.WITHDRAWAL_REQUESTS}.`));
       const isTicketEvent     = events.some(e => e.includes(`.${COL.SUPPORT_TICKETS}.`));
-
-      if (isPaymentEvent && isCreate) {
-        const status = (payload.status || '').toUpperCase();
-        if (!status || status === 'PENDING' || status === 'AWAITING_REVIEW') {
-          incrementPendingPayments();
-          incrementPulse('ADMIN');
-          playAdminSound('payment');
-          debouncedAdminRefresh();
-        }
-      }
 
       if (isWithdrawalEvent && isCreate) {
         const status = (payload.status || '').toUpperCase();
@@ -387,7 +374,6 @@ export function GlobalRealtimeListener() {
   }, [
     currentUser?.$id,
     currentUser?.role,
-    incrementPendingPayments,
     incrementPendingWithdrawals,
     incrementOpenTickets,
     incrementPulse,

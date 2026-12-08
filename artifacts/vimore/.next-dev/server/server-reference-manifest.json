@@ -1,96 +1,71 @@
 {
   "node": {
-    "404f367d3657b618372460d6b29cda7544a3fa5c50": {
+    "401330e0ee840453314c3c4c197b22c75adf5fb558": {
       "workers": {
-        "app/page": {
-          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22404f367d3657b618372460d6b29cda7544a3fa5c50%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224082de4d5df15f5c35cdb96ee1c70b773db817e03c%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%22409f29368da3f9254a7b419a768c90665b38188b74%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bee9bc4de8c7a723eda29821e5d3bafba3718fed%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bf2b934036fd4a973660e6e0f33923ab073ecfcf%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
-          "async": false
-        },
-        "app/reels/page": {
-          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22404f367d3657b618372460d6b29cda7544a3fa5c50%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224082de4d5df15f5c35cdb96ee1c70b773db817e03c%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%22409f29368da3f9254a7b419a768c90665b38188b74%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bee9bc4de8c7a723eda29821e5d3bafba3718fed%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bf2b934036fd4a973660e6e0f33923ab073ecfcf%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
+        "app/coming-soon/page": {
+          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22401330e0ee840453314c3c4c197b22c75adf5fb558%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224049a56eed8ccd0b63f3d1756a10b12ceb8f85cdf7%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240afbe45998e6da97d83131b30d15ba662f5eabbee%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240d58445a88c53e28293440db08857c6f23d050b39%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240d86029830befcd52826e02d36214f25a0326aedb%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
           "async": false
         }
       },
       "layer": {
-        "app/page": "action-browser",
-        "app/reels/page": "action-browser"
+        "app/coming-soon/page": "action-browser"
       },
       "filename": "app/actions/ai.ts",
-      "exportedName": "aiGenerateCaptionAction"
+      "exportedName": "aiSuggestCaptionsFromImagesAction"
     },
-    "4082de4d5df15f5c35cdb96ee1c70b773db817e03c": {
+    "4049a56eed8ccd0b63f3d1756a10b12ceb8f85cdf7": {
       "workers": {
-        "app/page": {
-          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22404f367d3657b618372460d6b29cda7544a3fa5c50%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224082de4d5df15f5c35cdb96ee1c70b773db817e03c%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%22409f29368da3f9254a7b419a768c90665b38188b74%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bee9bc4de8c7a723eda29821e5d3bafba3718fed%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bf2b934036fd4a973660e6e0f33923ab073ecfcf%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
-          "async": false
-        },
-        "app/reels/page": {
-          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22404f367d3657b618372460d6b29cda7544a3fa5c50%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224082de4d5df15f5c35cdb96ee1c70b773db817e03c%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%22409f29368da3f9254a7b419a768c90665b38188b74%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bee9bc4de8c7a723eda29821e5d3bafba3718fed%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bf2b934036fd4a973660e6e0f33923ab073ecfcf%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
+        "app/coming-soon/page": {
+          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22401330e0ee840453314c3c4c197b22c75adf5fb558%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224049a56eed8ccd0b63f3d1756a10b12ceb8f85cdf7%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240afbe45998e6da97d83131b30d15ba662f5eabbee%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240d58445a88c53e28293440db08857c6f23d050b39%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240d86029830befcd52826e02d36214f25a0326aedb%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
           "async": false
         }
       },
       "layer": {
-        "app/page": "action-browser",
-        "app/reels/page": "action-browser"
-      },
-      "filename": "app/actions/ai.ts",
-      "exportedName": "aiSuggestHashtagsAction"
-    },
-    "409f29368da3f9254a7b419a768c90665b38188b74": {
-      "workers": {
-        "app/page": {
-          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22404f367d3657b618372460d6b29cda7544a3fa5c50%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224082de4d5df15f5c35cdb96ee1c70b773db817e03c%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%22409f29368da3f9254a7b419a768c90665b38188b74%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bee9bc4de8c7a723eda29821e5d3bafba3718fed%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bf2b934036fd4a973660e6e0f33923ab073ecfcf%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
-          "async": false
-        },
-        "app/reels/page": {
-          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22404f367d3657b618372460d6b29cda7544a3fa5c50%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224082de4d5df15f5c35cdb96ee1c70b773db817e03c%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%22409f29368da3f9254a7b419a768c90665b38188b74%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bee9bc4de8c7a723eda29821e5d3bafba3718fed%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bf2b934036fd4a973660e6e0f33923ab073ecfcf%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
-          "async": false
-        }
-      },
-      "layer": {
-        "app/page": "action-browser",
-        "app/reels/page": "action-browser"
+        "app/coming-soon/page": "action-browser"
       },
       "filename": "app/actions/ai.ts",
       "exportedName": "aiAnalyzeVibeAction"
     },
-    "40bee9bc4de8c7a723eda29821e5d3bafba3718fed": {
+    "40afbe45998e6da97d83131b30d15ba662f5eabbee": {
       "workers": {
-        "app/page": {
-          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22404f367d3657b618372460d6b29cda7544a3fa5c50%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224082de4d5df15f5c35cdb96ee1c70b773db817e03c%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%22409f29368da3f9254a7b419a768c90665b38188b74%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bee9bc4de8c7a723eda29821e5d3bafba3718fed%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bf2b934036fd4a973660e6e0f33923ab073ecfcf%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
-          "async": false
-        },
-        "app/reels/page": {
-          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22404f367d3657b618372460d6b29cda7544a3fa5c50%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224082de4d5df15f5c35cdb96ee1c70b773db817e03c%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%22409f29368da3f9254a7b419a768c90665b38188b74%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bee9bc4de8c7a723eda29821e5d3bafba3718fed%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bf2b934036fd4a973660e6e0f33923ab073ecfcf%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
+        "app/coming-soon/page": {
+          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22401330e0ee840453314c3c4c197b22c75adf5fb558%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224049a56eed8ccd0b63f3d1756a10b12ceb8f85cdf7%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240afbe45998e6da97d83131b30d15ba662f5eabbee%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240d58445a88c53e28293440db08857c6f23d050b39%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240d86029830befcd52826e02d36214f25a0326aedb%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
           "async": false
         }
       },
       "layer": {
-        "app/page": "action-browser",
-        "app/reels/page": "action-browser"
+        "app/coming-soon/page": "action-browser"
+      },
+      "filename": "app/actions/ai.ts",
+      "exportedName": "aiSuggestHashtagsAction"
+    },
+    "40d58445a88c53e28293440db08857c6f23d050b39": {
+      "workers": {
+        "app/coming-soon/page": {
+          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22401330e0ee840453314c3c4c197b22c75adf5fb558%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224049a56eed8ccd0b63f3d1756a10b12ceb8f85cdf7%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240afbe45998e6da97d83131b30d15ba662f5eabbee%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240d58445a88c53e28293440db08857c6f23d050b39%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240d86029830befcd52826e02d36214f25a0326aedb%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
+          "async": false
+        }
+      },
+      "layer": {
+        "app/coming-soon/page": "action-browser"
+      },
+      "filename": "app/actions/ai.ts",
+      "exportedName": "aiGenerateCaptionAction"
+    },
+    "40d86029830befcd52826e02d36214f25a0326aedb": {
+      "workers": {
+        "app/coming-soon/page": {
+          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22401330e0ee840453314c3c4c197b22c75adf5fb558%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224049a56eed8ccd0b63f3d1756a10b12ceb8f85cdf7%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240afbe45998e6da97d83131b30d15ba662f5eabbee%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240d58445a88c53e28293440db08857c6f23d050b39%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240d86029830befcd52826e02d36214f25a0326aedb%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
+          "async": false
+        }
+      },
+      "layer": {
+        "app/coming-soon/page": "action-browser"
       },
       "filename": "app/actions/ai.ts",
       "exportedName": "aiTranslatePostAction"
-    },
-    "40bf2b934036fd4a973660e6e0f33923ab073ecfcf": {
-      "workers": {
-        "app/page": {
-          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22404f367d3657b618372460d6b29cda7544a3fa5c50%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224082de4d5df15f5c35cdb96ee1c70b773db817e03c%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%22409f29368da3f9254a7b419a768c90665b38188b74%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bee9bc4de8c7a723eda29821e5d3bafba3718fed%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bf2b934036fd4a973660e6e0f33923ab073ecfcf%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
-          "async": false
-        },
-        "app/reels/page": {
-          "moduleId": "(action-browser)/../../node_modules/.bun/next@15.5.29+9b6e4d39c37e28e6/node_modules/next/dist/build/webpack/loaders/next-flight-action-entry-loader.js?actions=%5B%5B%22%2Fapp%2Fapplet%2Fartifacts%2Fvimore%2Fsrc%2Fapp%2Factions%2Fai.ts%22%2C%5B%7B%22id%22%3A%22404f367d3657b618372460d6b29cda7544a3fa5c50%22%2C%22exportedName%22%3A%22aiGenerateCaptionAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%224082de4d5df15f5c35cdb96ee1c70b773db817e03c%22%2C%22exportedName%22%3A%22aiSuggestHashtagsAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%22409f29368da3f9254a7b419a768c90665b38188b74%22%2C%22exportedName%22%3A%22aiAnalyzeVibeAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bee9bc4de8c7a723eda29821e5d3bafba3718fed%22%2C%22exportedName%22%3A%22aiTranslatePostAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%2C%7B%22id%22%3A%2240bf2b934036fd4a973660e6e0f33923ab073ecfcf%22%2C%22exportedName%22%3A%22aiSuggestCaptionsFromImagesAction%22%2C%22filename%22%3A%22app%2Factions%2Fai.ts%22%7D%5D%5D%5D&__client_imported__=true!",
-          "async": false
-        }
-      },
-      "layer": {
-        "app/page": "action-browser",
-        "app/reels/page": "action-browser"
-      },
-      "filename": "app/actions/ai.ts",
-      "exportedName": "aiSuggestCaptionsFromImagesAction"
     }
   },
   "edge": {},
-  "encryptionKey": "nvixnYjEnaZb6H1Cwol5FB3GrYDEDORY00bInXvzfXg="
+  "encryptionKey": "iJ9NYi6SkXxG3JBqWqhSfIj0bxpnX5WilxWtcKV0/PI="
 }

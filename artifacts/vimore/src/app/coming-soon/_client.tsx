@@ -7,16 +7,6 @@ import { cn } from "@/lib/utils";
 
 const features = [
   {
-    emoji: "📡",
-    title: "Live Streaming",
-    tag: "Broadcast",
-    tagColor: "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300",
-    accent: "from-rose-500/10 to-rose-500/5",
-    border: "border-rose-200/60 dark:border-rose-800/30",
-    description:
-      "Go live to your entire network in real time. Whether you're sharing breaking news, hosting a Q&A, performing, or just vibing — ViMore Live puts the broadcast studio in your pocket with zero buffering and full audience engagement tools.",
-  },
-  {
     emoji: "📖",
     title: "Stories & Highlights",
     tag: "Content",

@@ -18,10 +18,8 @@ export async function POST(req: NextRequest) {
     const amount = roundCredits(Number(body.amount || 0));
     const rawMethod = String(body.method || '').trim().toUpperCase();
     const method =
-      rawMethod.includes('MTN')
+      rawMethod.includes('MTN') || rawMethod === 'MOMO'
         ? 'MTN MoMo'
-        : rawMethod.includes('ORANGE')
-        ? 'Orange Money'
         : String(body.method || '').trim();
     const accountName = String(body.accountName || '').trim();
     const accountNumber = String(body.accountNumber || '').trim();
@@ -33,9 +31,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (method !== 'Orange Money' && method !== 'MTN MoMo') {
+    if (method !== 'MTN MoMo') {
       return NextResponse.json(
-        { error: 'Please select Orange Money or MTN MoMo' },
+        { error: 'Only MTN MoMo withdrawals are supported.' },
         { status: 400 }
       );
     }

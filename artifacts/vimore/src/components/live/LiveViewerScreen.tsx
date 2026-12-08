@@ -54,7 +54,7 @@ import { useLive, type LiveStreamDoc } from '@/context/LiveContext';
 import { useToast } from '@/hooks/use-toast';
 import { authFetch } from '@/lib/auth-fetch';
 import { isMediaUrl } from '@/lib/appwrite';
-import { VOICE_AUDIO_CONSTRAINTS, setNativeVoiceCaptureMode } from '@/lib/voice-audio';
+import { LIVE_AUDIO_CONSTRAINTS, setNativeVoiceCaptureMode } from '@/lib/voice-audio';
 import {
   LIVE_BEAUTY_FILTERS,
   getLiveShareUrl,
@@ -121,6 +121,26 @@ function ViewerRoomInner({
   const cameraTracks = useTracks([Track.Source.Camera], { onlySubscribed: false });
 
   const loggedHostSubRef = useRef(false);
+  const [canPlaybackAudio, setCanPlaybackAudio] = useState(true);
+
+  useEffect(() => {
+    if (!room) return;
+    setCanPlaybackAudio(room.canPlaybackAudio);
+    const syncAudioStatus = () => {
+      setCanPlaybackAudio(room.canPlaybackAudio);
+    };
+    const tryUnlockAudio = () => {
+      if (!room.canPlaybackAudio) {
+        void room.startAudio().then(() => setCanPlaybackAudio(room.canPlaybackAudio)).catch(() => {});
+      }
+    };
+    room.on(RoomEvent.AudioPlaybackStatusChanged, syncAudioStatus);
+    window.addEventListener('pointerdown', tryUnlockAudio, { passive: true });
+    return () => {
+      room.off(RoomEvent.AudioPlaybackStatusChanged, syncAudioStatus);
+      window.removeEventListener('pointerdown', tryUnlockAudio);
+    };
+  }, [room]);
 
   const [cameraFitMode, setCameraFitMode] = useState<'natural' | 'fill'>('natural');
   const [commentInput, setCommentInput] = useState('');
@@ -559,6 +579,20 @@ function ViewerRoomInner({
         topGifters={topGifters}
       />
 
+      {!canPlaybackAudio && (
+        <div className="relative z-40 mx-3 mt-1 flex justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              void room.startAudio().then(() => setCanPlaybackAudio(room.canPlaybackAudio)).catch(() => {});
+            }}
+            className="rounded-full bg-amber-500 px-4 py-1.5 text-xs font-black uppercase tracking-wider text-black shadow-lg animate-pulse"
+          >
+            Tap to Enable LIVE Sound
+          </button>
+        </div>
+      )}
+
       {/* Invited Guest Banner for Viewer */}
       {myPendingInvite && !isActiveGuest && (
         <div className="relative z-30 mx-3 mt-1">
@@ -812,14 +846,16 @@ export function LiveViewerScreen({
     () => ({
       adaptiveStream: true,
       dynacast: true,
-      audioCaptureDefaults: VOICE_AUDIO_CONSTRAINTS,
+      audioCaptureDefaults: LIVE_AUDIO_CONSTRAINTS,
       videoCaptureDefaults: {
         resolution: VideoPresets.h360.resolution,
       },
       publishDefaults: {
         simulcast: false,
-        audioPreset: AudioPresets.speech,
-        dtx: true,
+        audioPreset: initialLowBwRef.current
+          ? AudioPresets.music
+          : AudioPresets.musicHighQuality,
+        dtx: false,
         red: true,
         videoEncoding: {
           maxBitrate: initialLowBwRef.current ? 200_000 : 380_000,

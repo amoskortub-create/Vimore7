@@ -13,6 +13,7 @@ import {
   useConnectionState,
   useLocalParticipant,
   useParticipants,
+  useRoomContext,
   useTracks,
 } from '@livekit/components-react';
 import {
@@ -20,6 +21,7 @@ import {
   ConnectionState,
   LocalAudioTrack,
   LocalVideoTrack,
+  RoomEvent,
   Track,
   VideoPresets,
 } from 'livekit-client';
@@ -60,9 +62,8 @@ import { isMediaUrl } from '@/lib/appwrite';
 import { consumePendingHostMediaStream } from '@/lib/live-media-handoff';
 import { requestMediaPermissionsAndStream } from '@/lib/media-permissions';
 import {
+  LIVE_AUDIO_CONSTRAINTS,
   VOICE_AUDIO_BITRATE,
-  VOICE_AUDIO_CONSTRAINTS,
-  createCleanVoiceStream,
   setNativeVoiceCaptureMode,
 } from '@/lib/voice-audio';
 import {
@@ -160,10 +161,27 @@ function HostRoomInner({
 }) {
   const { currentUser, triggerHaptic } = usePosts();
   const { toast } = useToast();
+  const room = useRoomContext();
   const { localParticipant } = useLocalParticipant();
   const connectionState = useConnectionState();
   const participants = useParticipants();
   const cameraTracks = useTracks([Track.Source.Camera], { onlySubscribed: false });
+
+  useEffect(() => {
+    if (!room) return;
+    const tryStartAudio = () => {
+      if (!room.canPlaybackAudio) {
+        void room.startAudio().catch(() => {});
+      }
+    };
+    tryStartAudio();
+    room.on(RoomEvent.AudioPlaybackStatusChanged, tryStartAudio);
+    window.addEventListener('pointerdown', tryStartAudio, { passive: true });
+    return () => {
+      room.off(RoomEvent.AudioPlaybackStatusChanged, tryStartAudio);
+      window.removeEventListener('pointerdown', tryStartAudio);
+    };
+  }, [room]);
 
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
   const publishedVideoTrackRef = useRef<LocalVideoTrack | null>(null);
@@ -290,8 +308,10 @@ function HostRoomInner({
           await localParticipant.publishTrack(lkAudio, {
             source: Track.Source.Microphone,
             name: 'host-microphone',
-            audioPreset: AudioPresets.speech,
-            dtx: true,
+            audioPreset: initialLowBwPublishRef.current
+              ? AudioPresets.music
+              : AudioPresets.musicHighQuality,
+            dtx: false,
             red: true,
           });
           if (!cancelled) {
@@ -403,7 +423,6 @@ function HostRoomInner({
     if (typeof deviceMem === 'number' && deviceMem <= 1) return;
 
     let cancelled = false;
-    let voiceReplayCleanup: (() => void) | null = null;
     let totalRecordedBytes = recordedChunksRef.current.reduce((sum, c) => sum + c.blob.size, 0);
     const isLiteDevice = Boolean(lowBandwidth || (typeof deviceMem === 'number' && deviceMem <= 3));
     const MAX_REPLAY_BYTES = isLiteDevice ? 10 * 1024 * 1024 : 14 * 1024 * 1024;
@@ -448,17 +467,7 @@ function HostRoomInner({
           ? 'video/mp4'
           : '';
 
-        const cleanVoice = createCleanVoiceStream(localStream);
-        voiceReplayCleanup = cleanVoice.cleanup;
-        const cleanAudioTrack = cleanVoice.stream.getAudioTracks()[0];
-        const recorderStream = cleanAudioTrack
-          ? new MediaStream([
-              ...localStream.getVideoTracks(),
-              cleanAudioTrack,
-            ])
-          : localStream;
-
-        const recorder = new MediaRecorder(recorderStream, {
+        const recorder = new MediaRecorder(localStream, {
           ...(mimeType ? { mimeType } : {}),
           videoBitsPerSecond: isLiteDevice ? 140_000 : 200_000,
           audioBitsPerSecond: VOICE_AUDIO_BITRATE,
@@ -483,16 +492,12 @@ function HostRoomInner({
           }
         };
         recorder.onstop = () => {
-          voiceReplayCleanup?.();
-          voiceReplayCleanup = null;
           if (stopResolve) stopResolve();
         };
 
         recorder.start(4_000);
         mediaRecorderRef.current = recorder;
       } catch {
-        voiceReplayCleanup?.();
-        voiceReplayCleanup = null;
         // Browser does not support MediaRecorder with active tracks
       }
     }, 1200);
@@ -506,8 +511,6 @@ function HostRoomInner({
           mediaRecorderRef.current.stop();
         }
       } catch {}
-      voiceReplayCleanup?.();
-      voiceReplayCleanup = null;
       mediaRecorderRef.current = null;
     };
   }, [live.save_replay, lowBandwidth, localStream, recordedChunksRef, flushRecorderRef]);
@@ -1308,9 +1311,15 @@ export function LiveHostScreen({
     [facingMode]
   );
 
+  // Only enable native voice-communication AEC routing when a remote guest is speaking;
+  // solo broadcasts stay in full-bandwidth media mic mode.
+  const hasActiveRemoteSpeaker = guests.some((g) => g.status === 'ACTIVE' && !g.is_muted);
+  useEffect(() => {
+    setNativeVoiceCaptureMode(hasActiveRemoteSpeaker, true);
+  }, [hasActiveRemoteSpeaker]);
+
   // Claim pre-started stream from GoLiveModal OR acquire fresh camera + mic immediately
   useEffect(() => {
-    setNativeVoiceCaptureMode(true, true);
     const handoffStream = consumePendingHostMediaStream(initialLive.$id);
     if (handoffStream) {
       localStreamRef.current = handoffStream;
@@ -1429,14 +1438,16 @@ export function LiveHostScreen({
     () => ({
       adaptiveStream: true,
       dynacast: true,
-      audioCaptureDefaults: VOICE_AUDIO_CONSTRAINTS,
+      audioCaptureDefaults: LIVE_AUDIO_CONSTRAINTS,
       videoCaptureDefaults: {
         resolution: VideoPresets.h360.resolution,
       },
       publishDefaults: {
         simulcast: false,
-        audioPreset: AudioPresets.speech,
-        dtx: true,
+        audioPreset: initialLowBwRef.current
+          ? AudioPresets.music
+          : AudioPresets.musicHighQuality,
+        dtx: false,
         red: true,
         videoEncoding: {
           maxBitrate: initialLowBwRef.current ? 220_000 : 420_000,

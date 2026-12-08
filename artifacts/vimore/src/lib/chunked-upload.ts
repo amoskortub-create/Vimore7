@@ -9,12 +9,34 @@ const ENDPOINT = (
 
 const PROJECT_ID = process.env.NEXT_PUBLIC_APPWRITE_PROJECT_ID || 'vimore123';
 
-// Appwrite storage upload chunk limit: 7 MB per chunk (up to 500 MB total file)
-export const UPLOAD_CHUNK_SIZE = 7 * 1024 * 1024; // 7 MB per chunk
-// Self-hosted Coolify server proxy supports full 7 MB chunks (auto-steps down only if an upstream proxy returns 413)
-export const SERVER_PROXY_CHUNK_SIZE = 7 * 1024 * 1024;
-const STALL_TIMEOUT_MS = 120_000; // Abort only if 0 bytes move for 2 minutes
-const MAX_CHUNK_WALL_TIMEOUT_MS = 3_600_000; // 1 hour upper bound per chunk (matches Coolify 24h server timeout)
+// Standard chunk size (images / audio): 7 MB
+export const UPLOAD_CHUNK_SIZE = 7 * 1024 * 1024;
+// Video chunk size: 20 MB to minimize round-trips on long videos (Appwrite max file size 500 MB)
+export const VIDEO_UPLOAD_CHUNK_SIZE = 20 * 1024 * 1024;
+export const MAX_UPLOAD_CHUNK_SIZE = VIDEO_UPLOAD_CHUNK_SIZE;
+// Self-hosted Coolify server proxy supports full 20 MB video chunks (auto-steps down if an upstream proxy returns 413)
+export const SERVER_PROXY_CHUNK_SIZE = VIDEO_UPLOAD_CHUNK_SIZE;
+
+const STALL_TIMEOUT_MS = 180_000; // Abort only if 0 bytes move for 3 minutes during active upload
+const RESPONSE_WAIT_TIMEOUT_MS = 600_000; // Wait up to 10 minutes for server/Appwrite after 100% bytes sent
+const MAX_CHUNK_WALL_TIMEOUT_MS = 3_600_000; // 1 hour upper bound per chunk (Coolify 24h server timeout)
+
+const VIDEO_EXT_RE = /\.(mp4|mov|m4v|webm|mkv|3gp|avi)$/i;
+
+export function isVideoUploadFile(file: Pick<File, 'type' | 'name'>): boolean {
+  const mime = String(file.type || '').toLowerCase();
+  if (mime.startsWith('video/')) return true;
+  return VIDEO_EXT_RE.test(String(file.name || ''));
+}
+
+function stepDownChunkBytes(currentBytes: number): number {
+  const MB = 1024 * 1024;
+  if (currentBytes > 10 * MB) return 10 * MB;
+  if (currentBytes > 7 * MB) return 7 * MB;
+  if (currentBytes > 5 * MB) return 5 * MB;
+  if (currentBytes > 2 * MB) return 2 * MB;
+  return currentBytes;
+}
 
 // ── JWT cache ──────────────────────────────────────────────────────────────
 let cachedJwt = '';
@@ -146,6 +168,10 @@ interface XhrResult {
   body: Record<string, any>;
 }
 
+interface XhrTransportError extends Error {
+  loadedBytes?: number;
+}
+
 function sendChunkViaXhr(opts: {
   url: string;
   headers: Record<string, string>;
@@ -174,18 +200,21 @@ function sendChunkViaXhr(opts: {
     }
 
     let settled = false;
-    let lastLoaded = -1;
+    let lastLoaded = 0;
+    let sawUploadProgress = false;
     let stallTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const resetStallTimer = () => {
+    const resetWatchdog = (ms: number, message: string) => {
       if (stallTimer) clearTimeout(stallTimer);
       stallTimer = setTimeout(() => {
         if (settled) return;
         settled = true;
         cleanup();
         try { xhr.abort(); } catch {}
-        reject(new Error('Chunk upload stalled (no progress). Retrying…'));
-      }, STALL_TIMEOUT_MS);
+        const err: XhrTransportError = new Error(message);
+        err.loadedBytes = lastLoaded;
+        reject(err);
+      }, ms);
     };
 
     const cleanup = () => {
@@ -202,17 +231,25 @@ function sendChunkViaXhr(opts: {
     };
 
     opts.signal?.addEventListener('abort', onAbort, { once: true });
-    resetStallTimer();
+    resetWatchdog(STALL_TIMEOUT_MS, 'Chunk upload stalled (no progress). Retrying…');
 
     xhr.upload.onprogress = (ev) => {
       if (settled) return;
-      if (ev.loaded > lastLoaded) {
+      if (ev.loaded > lastLoaded || !sawUploadProgress) {
+        sawUploadProgress = true;
         lastLoaded = ev.loaded;
-        resetStallTimer();
+        resetWatchdog(STALL_TIMEOUT_MS, 'Chunk upload stalled (no progress). Retrying…');
       }
       if (ev.lengthComputable && ev.total > 0) {
         opts.onUploadProgress?.(Math.min(1, Math.max(0, ev.loaded / ev.total)));
       }
+    };
+
+    // Once 100% of bytes have been flushed to the server, wait up to RESPONSE_WAIT_TIMEOUT_MS
+    // while Coolify/Appwrite commits and assembles the chunk without falsely timing out.
+    xhr.upload.onload = () => {
+      if (settled) return;
+      resetWatchdog(RESPONSE_WAIT_TIMEOUT_MS, 'Server took too long to finalize chunk. Retrying…');
     };
 
     xhr.onload = () => {
@@ -232,21 +269,31 @@ function sendChunkViaXhr(opts: {
       if (settled) return;
       settled = true;
       cleanup();
-      reject(new Error('Network connection interrupted during upload. Please check your signal and try again.'));
+      const err: XhrTransportError = new Error(
+        'Network connection interrupted during upload. Please check your signal and try again.'
+      );
+      err.loadedBytes = lastLoaded;
+      reject(err);
     };
 
     xhr.ontimeout = () => {
       if (settled) return;
       settled = true;
       cleanup();
-      reject(new Error('Chunk upload timed out. Retrying…'));
+      const err: XhrTransportError = new Error('Chunk upload timed out. Retrying…');
+      err.loadedBytes = lastLoaded;
+      reject(err);
     };
 
     xhr.onabort = () => {
       if (settled) return;
       settled = true;
       cleanup();
-      reject(new Error(opts.signal?.aborted ? 'Upload cancelled' : 'Chunk upload interrupted. Retrying…'));
+      const err: XhrTransportError = new Error(
+        opts.signal?.aborted ? 'Upload cancelled' : 'Chunk upload interrupted. Retrying…'
+      );
+      err.loadedBytes = lastLoaded;
+      reject(err);
     };
 
     xhr.send(opts.body);
@@ -274,24 +321,25 @@ export async function chunkedUploadToAppwrite(
     bucketId,
     fileId,
     file,
-    chunkSize = UPLOAD_CHUNK_SIZE,
-    maxRetries = 8,
+    chunkSize,
+    maxRetries = 12,
     initialOffset = 0,
     onChunkUploaded,
     onProgress,
     signal,
   } = opts;
 
-  const requestedMaxChunk = Math.min(chunkSize, UPLOAD_CHUNK_SIZE);
+  const defaultForFile = isVideoUploadFile(file) ? VIDEO_UPLOAD_CHUNK_SIZE : UPLOAD_CHUNK_SIZE;
+  const requestedMaxChunk = Math.max(
+    1024 * 1024,
+    Math.min(chunkSize ?? defaultForFile, MAX_UPLOAD_CHUNK_SIZE)
+  );
   const totalSize = file.size;
 
   // Prefer direct Appwrite JWT upload so chunks go straight from device to Appwrite
   let auth: { mode: 'jwt'; token: string } | { mode: 'server' } = await tryGetDirectAuth();
 
-  if (
-    totalSize <= requestedMaxChunk &&
-    initialOffset === 0
-  ) {
+  if (totalSize <= requestedMaxChunk && initialOffset === 0) {
     return uploadSingleChunk({
       bucketId,
       fileId,
@@ -305,6 +353,7 @@ export async function chunkedUploadToAppwrite(
 
   let resolvedFileId = fileId;
   let offset = Math.max(0, Math.min(initialOffset, totalSize));
+  let jwtChunkLimit = requestedMaxChunk;
   let proxyChunkLimit = Math.min(requestedMaxChunk, SERVER_PROXY_CHUNK_SIZE);
   let consecutiveDirectNetErrors = 0;
   let maxReportedPct = totalSize > 0 ? offset / totalSize : 0;
@@ -330,14 +379,21 @@ export async function chunkedUploadToAppwrite(
     let attempt = 0;
     let lastErr: Error | null = null;
     let chunkEnd = offset;
+    let cachedSlice: { start: number; end: number; part: File } | null = null;
 
     while (attempt < maxRetries) {
       if (signal?.aborted) throw new Error('Upload cancelled');
 
-      const modeLimit = auth.mode === 'jwt' ? requestedMaxChunk : proxyChunkLimit;
+      const modeLimit = auth.mode === 'jwt' ? jwtChunkLimit : proxyChunkLimit;
       chunkEnd = Math.min(offset + modeLimit, totalSize);
       const currentChunkBytes = chunkEnd - offset;
-      const chunkFile = await safeFilePart(file.slice(offset, chunkEnd), file);
+
+      // Reuse already-read slice across retries unless chunk boundaries changed (e.g. 413 step-down)
+      if (!cachedSlice || cachedSlice.start !== offset || cachedSlice.end !== chunkEnd) {
+        const part = await safeFilePart(file.slice(offset, chunkEnd), file);
+        cachedSlice = { start: offset, end: chunkEnd, part };
+      }
+      const chunkFile = cachedSlice.part;
       const contentRange = `bytes ${offset}-${chunkEnd - 1}/${totalSize}`;
 
       const onChunkProgress = (fraction: number) => {
@@ -372,27 +428,30 @@ export async function chunkedUploadToAppwrite(
           if (offset > 0) headers['x-appwrite-id'] = resolvedFileId;
 
           try {
+            // JWT auth travels in x-appwrite-jwt header — keep withCredentials false to prevent CORS preflight blocks
             res = await sendChunkViaXhr({
               url: `${ENDPOINT}/storage/buckets/${encodeURIComponent(bucketId)}/files`,
               headers,
               body: formData,
-              withCredentials: true,
+              withCredentials: false,
               signal,
               onUploadProgress: onChunkProgress,
             });
             consecutiveDirectNetErrors = 0;
           } catch (directErr: any) {
             if (signal?.aborted || directErr?.message === 'Upload cancelled') throw directErr;
+            const loadedBytes = Number(directErr?.loadedBytes ?? 0);
+            const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
             consecutiveDirectNetErrors++;
-            // Switch to Coolify server proxy after 2 consecutive direct network failures (e.g. CORS block)
-            // instead of abandoning direct upload on a single transient cellular hiccup.
-            if (consecutiveDirectNetErrors >= 2) {
+
+            // Immediate 0-byte failure while online (CORS/DNS/firewall block) -> switch straight to Coolify server proxy
+            if ((isOnline && loadedBytes === 0) || consecutiveDirectNetErrors >= 2) {
               auth = { mode: 'server' };
             }
             lastErr = normalizeUploadError(directErr);
             attempt++;
             if (attempt < maxRetries) {
-              await waitForOnlineOrBackoff(1000 * Math.min(attempt, 6), signal);
+              await waitForOnlineOrBackoff(1000 * Math.min(attempt, 10), signal);
             }
             continue;
           }
@@ -414,11 +473,26 @@ export async function chunkedUploadToAppwrite(
           break;
         }
 
-        // If Coolify/upstream proxy returns 413 Payload Too Large, step down chunk size cleanly
-        if (auth.mode === 'server' && res.status === 413 && proxyChunkLimit > 2 * 1024 * 1024) {
-          proxyChunkLimit = proxyChunkLimit > 4 * 1024 * 1024 ? 4 * 1024 * 1024 : 2 * 1024 * 1024;
-          attempt++;
-          continue;
+        // If upstream proxy/Appwrite rejects payload size (413), step down smoothly: 20 MB -> 10 MB -> 7 MB -> 5 MB -> 2 MB
+        if (res.status === 413) {
+          if (auth.mode === 'server') {
+            const nextSize = stepDownChunkBytes(proxyChunkLimit);
+            if (nextSize < proxyChunkLimit) {
+              proxyChunkLimit = nextSize;
+              attempt++;
+              continue;
+            }
+          } else {
+            const nextSize = stepDownChunkBytes(jwtChunkLimit);
+            if (nextSize < jwtChunkLimit) {
+              jwtChunkLimit = nextSize;
+              attempt++;
+              continue;
+            }
+            auth = { mode: 'server' };
+            attempt++;
+            continue;
+          }
         }
 
         if (auth.mode === 'jwt' && res.status === 401) {
@@ -430,7 +504,7 @@ export async function chunkedUploadToAppwrite(
           }
         }
 
-        if (auth.mode === 'jwt' && (res.status === 401 || res.status === 403 || res.status === 413)) {
+        if (auth.mode === 'jwt' && (res.status === 401 || res.status === 403)) {
           auth = { mode: 'server' };
           continue;
         }
@@ -441,7 +515,7 @@ export async function chunkedUploadToAppwrite(
         lastErr = normalizeUploadError(e);
         attempt++;
         if (attempt < maxRetries) {
-          await waitForOnlineOrBackoff(1000 * Math.min(attempt, 6), signal);
+          await waitForOnlineOrBackoff(1000 * Math.min(attempt, 10), signal);
         }
       }
     }
@@ -498,20 +572,20 @@ async function uploadChunkViaServerXhr({
     url: '/api/upload/chunk',
     headers,
     body: chunkFile,
-    withCredentials: true,
+    withCredentials: false,
     signal,
     onUploadProgress,
   });
 }
 
-// ── Single-chunk helper (<= 7 MB) ──────────────────────────────────────────
+// ── Single-chunk helper ────────────────────────────────────────────────────
 async function uploadSingleChunk({
   bucketId,
   fileId,
   file,
   initialAuth,
   onProgress,
-  maxRetries = 8,
+  maxRetries = 12,
   signal,
 }: {
   bucketId: string;
@@ -567,21 +641,23 @@ async function uploadSingleChunk({
               'x-appwrite-jwt': auth.token,
             },
             body: formData,
-            withCredentials: true,
+            withCredentials: false,
             signal,
             onUploadProgress: (f) => onProgress?.(Math.min(0.99, f)),
           });
           consecutiveDirectNetErrors = 0;
         } catch (directErr: any) {
           if (signal?.aborted || directErr?.message === 'Upload cancelled') throw directErr;
+          const loadedBytes = Number(directErr?.loadedBytes ?? 0);
+          const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
           consecutiveDirectNetErrors++;
-          if (consecutiveDirectNetErrors >= 2) {
+          if ((isOnline && loadedBytes === 0) || consecutiveDirectNetErrors >= 2) {
             auth = { mode: 'server' };
           }
           lastErr = normalizeUploadError(directErr);
           attempt++;
           if (attempt < maxRetries) {
-            await waitForOnlineOrBackoff(1000 * Math.min(attempt, 6), signal);
+            await waitForOnlineOrBackoff(1000 * Math.min(attempt, 10), signal);
           }
           continue;
         }
@@ -592,12 +668,13 @@ async function uploadSingleChunk({
         return { $id: res.body?.$id || fileId };
       }
 
-      if (auth.mode === 'server' && res.status === 413) {
+      if (res.status === 413) {
+        const stepped = stepDownChunkBytes(safeFile.size);
         return chunkedUploadToAppwrite({
           bucketId,
           fileId,
           file: safeFile,
-          chunkSize: 2 * 1024 * 1024,
+          chunkSize: Math.min(stepped, 7 * 1024 * 1024),
           maxRetries,
           onProgress,
           signal,
@@ -613,7 +690,7 @@ async function uploadSingleChunk({
         }
       }
 
-      if (auth.mode === 'jwt' && (res.status === 401 || res.status === 403 || res.status === 413)) {
+      if (auth.mode === 'jwt' && (res.status === 401 || res.status === 403)) {
         auth = { mode: 'server' };
         continue;
       }
@@ -624,7 +701,7 @@ async function uploadSingleChunk({
       lastErr = normalizeUploadError(e);
       attempt++;
       if (attempt < maxRetries) {
-        await waitForOnlineOrBackoff(1000 * Math.min(attempt, 6), signal);
+        await waitForOnlineOrBackoff(1000 * Math.min(attempt, 10), signal);
       }
     }
   }

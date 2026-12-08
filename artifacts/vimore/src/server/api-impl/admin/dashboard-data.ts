@@ -30,7 +30,6 @@ export async function GET(req: NextRequest) {
       reportsRes,
       ticketsRes,
       campaignsRes,
-      payReqRes,
       wdRes,
       logsRes,
       staffRes,
@@ -41,7 +40,6 @@ export async function GET(req: NextRequest) {
       db.listDocuments(DATABASE_ID, COL.REPORTS, [Query.orderDesc('$createdAt'), Query.limit(100)]).catch(() => ({ documents: [] })),
       db.listDocuments(DATABASE_ID, COL.SUPPORT_TICKETS, [Query.orderDesc('$createdAt'), Query.limit(100)]).catch(() => ({ documents: [] })),
       db.listDocuments(DATABASE_ID, COL.AD_CAMPAIGNS, [Query.orderDesc('$createdAt'), Query.limit(100)]).catch(() => ({ documents: [] })),
-      db.listDocuments(DATABASE_ID, COL.PAYMENT_REQUESTS, [Query.orderDesc('$createdAt'), Query.limit(150)]).catch(() => ({ documents: [] })),
       db.listDocuments(DATABASE_ID, COL.WITHDRAWAL_REQUESTS, [Query.orderDesc('$createdAt'), Query.limit(150)]).catch(() => ({ documents: [] })),
       db.listDocuments(DATABASE_ID, COL.AUDIT_LOGS, [Query.orderDesc('$createdAt'), Query.limit(150)]).catch(() => ({ documents: [] })),
       db.listDocuments(DATABASE_ID, COL.USERS, [Query.notEqual('role', 'USER'), Query.limit(100)]).catch(() => ({ documents: [] })),
@@ -54,12 +52,6 @@ export async function GET(req: NextRequest) {
     for (const u of allUsersDocs) {
       userMap.set(u.$id, u);
     }
-
-    const paymentRequests = (payReqRes.documents || []).map((doc: any) => ({
-      ...doc,
-      packageName: doc.package_name || doc.message || 'Package',
-      screenshot: doc.screenshot_id ? getFileUrl(BUCKET.PAYMENT_SCREENSHOTS, doc.screenshot_id) : '',
-    }));
 
     const withdrawalHistory = (wdRes.documents || []).map((doc: any) => ({
       ...doc,
@@ -104,7 +96,6 @@ export async function GET(req: NextRequest) {
       reports,
       tickets: supportTickets,
       campaigns: campaignsRes.documents || [],
-      paymentRequests,
       withdrawalHistory,
       auditLogs: logsRes.documents || [],
       staff: (staffRes.documents || []).map(sanitizeUserDoc),

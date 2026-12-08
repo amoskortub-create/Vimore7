@@ -37,6 +37,7 @@ export const COL = {
   GIFT_ITEMS: 'gift_items',
   WITHDRAWAL_REQUESTS: 'withdrawal_requests',
   PAYMENT_REQUESTS: 'payment_requests',
+  VIMORE_PAYMENTS: 'vimore_payments',
   SUBSCRIPTIONS: 'subscriptions',
   VERIFICATION_RECORDS: 'verification_records',
   REFERRALS: 'referrals',

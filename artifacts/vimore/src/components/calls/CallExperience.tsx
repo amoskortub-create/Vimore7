@@ -18,7 +18,7 @@ import {
 } from "@livekit/components-react";
 import { AudioPresets, ConnectionState, Track } from "livekit-client";
 import { requestMediaPermissionsAndStream } from "@/lib/media-permissions";
-import { VOICE_AUDIO_CONSTRAINTS, setNativeVoiceCaptureMode } from "@/lib/voice-audio";
+import { LIVE_AUDIO_CONSTRAINTS, setNativeVoiceCaptureMode } from "@/lib/voice-audio";
 import {
   Camera,
   Mic,
@@ -362,10 +362,10 @@ export function CallExperience() {
             options={{
               adaptiveStream: true,
               dynacast: true,
-              audioCaptureDefaults: VOICE_AUDIO_CONSTRAINTS,
+              audioCaptureDefaults: LIVE_AUDIO_CONSTRAINTS,
               publishDefaults: {
-                audioPreset: AudioPresets.speech,
-                dtx: true,
+                audioPreset: AudioPresets.music,
+                dtx: false,
                 red: true,
               },
             }}

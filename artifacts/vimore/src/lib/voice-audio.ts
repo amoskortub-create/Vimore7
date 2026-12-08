@@ -1,34 +1,41 @@
 'use client';
 
-export const VOICE_AUDIO_BITRATE = 64_000;
+export const VOICE_AUDIO_BITRATE = 128_000;
 
-export const VOICE_AUDIO_CONSTRAINTS: MediaTrackConstraints & {
-  voiceIsolation?: ConstrainBoolean;
-  googEchoCancellation?: boolean;
-  googAutoGainControl?: boolean;
-  googNoiseSuppression?: boolean;
-  googNoiseSuppression2?: boolean;
-  googHighpassFilter?: boolean;
-  googTypingNoiseDetection?: boolean;
-} = {
+/**
+ * Clean 48 kHz mono constraints for 1-way Voice Messages.
+ * Keeping echoCancellation=false prevents mobile browsers & Android WebViews
+ * from dropping into narrowband 16 kHz telephony/voice-call capture.
+ */
+export const VOICE_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   channelCount: { ideal: 1 },
   sampleRate: { ideal: 48000 },
-  sampleSize: { ideal: 16 },
-  echoCancellation: true,
+  echoCancellation: false,
   noiseSuppression: true,
   autoGainControl: true,
-  voiceIsolation: true,
-  advanced: [
-    { googEchoCancellation: true } as MediaTrackConstraintSet,
-    { googAutoGainControl: true } as MediaTrackConstraintSet,
-    { googNoiseSuppression: true } as MediaTrackConstraintSet,
-    { googNoiseSuppression2: true } as MediaTrackConstraintSet,
-    { googHighpassFilter: true } as MediaTrackConstraintSet,
-    { googTypingNoiseDetection: true } as MediaTrackConstraintSet,
-  ],
 };
 
 export const BASIC_VOICE_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
+  channelCount: 1,
+  echoCancellation: false,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
+/**
+ * Clean 48 kHz full-band constraints for two-way LIVE broadcasts & calls
+ * where hardware echo cancellation is needed without experimental voiceIsolation
+ * or legacy googNoiseSuppression2 distortions.
+ */
+export const LIVE_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
+  channelCount: { ideal: 1 },
+  sampleRate: { ideal: 48000 },
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
+export const BASIC_LIVE_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   channelCount: 1,
   echoCancellation: true,
   noiseSuppression: true,
@@ -121,149 +128,12 @@ export function getVoiceFileExtension(mimeType: string): string {
 }
 
 /**
- * Applies lightweight studio speech conditioning to a raw microphone MediaStream:
- *  - High-pass filter (95 Hz) to eliminate wind, handling thumps & AC/fan rumble
- *  - Gentle low-mid cut (250 Hz) + speech presence boost (2.6 kHz)
- *  - Low-pass filter (7.6 kHz) to strip electronic white noise & hiss
- *  - Soft dynamics compressor for balanced phone-like voice levels
- *  - Smooth RMS noise-gate expander that attenuates room noise between words without clipping speech
+ * Returns the hardware-captured 48 kHz microphone stream directly without
+ * software gate pumping, aggressive compression, or WebAudio resampling drift.
  */
 export function createCleanVoiceStream(rawStream: MediaStream): {
   stream: MediaStream;
   cleanup: () => void;
 } {
-  if (typeof window === 'undefined' || !rawStream.getAudioTracks().length) {
-    return { stream: rawStream, cleanup: () => {} };
-  }
-
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-
-  if (!AudioCtx) {
-    return { stream: rawStream, cleanup: () => {} };
-  }
-
-  let ctx: AudioContext | null = null;
-  let gateTimer: number | null = null;
-
-  try {
-    ctx = new AudioCtx({ latencyHint: 'interactive' });
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
-    }
-
-    const source = ctx.createMediaStreamSource(rawStream);
-
-    const highPass = ctx.createBiquadFilter();
-    highPass.type = 'highpass';
-    highPass.frequency.value = 95;
-    highPass.Q.value = 0.707;
-
-    const mudCut = ctx.createBiquadFilter();
-    mudCut.type = 'peaking';
-    mudCut.frequency.value = 250;
-    mudCut.Q.value = 1.0;
-    mudCut.gain.value = -2.0;
-
-    const presenceBoost = ctx.createBiquadFilter();
-    presenceBoost.type = 'peaking';
-    presenceBoost.frequency.value = 2600;
-    presenceBoost.Q.value = 0.9;
-    presenceBoost.gain.value = 2.5;
-
-    const lowPass = ctx.createBiquadFilter();
-    lowPass.type = 'lowpass';
-    lowPass.frequency.value = 7600;
-    lowPass.Q.value = 0.707;
-
-    const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -24;
-    compressor.knee.value = 18;
-    compressor.ratio.value = 4;
-    compressor.attack.value = 0.004;
-    compressor.release.value = 0.16;
-
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 512;
-
-    const gateGain = ctx.createGain();
-    gateGain.gain.value = 1.0;
-
-    const destination = ctx.createMediaStreamDestination();
-
-    source.connect(highPass);
-    highPass.connect(mudCut);
-    mudCut.connect(presenceBoost);
-    presenceBoost.connect(lowPass);
-    lowPass.connect(analyser);
-    lowPass.connect(compressor);
-    compressor.connect(gateGain);
-    gateGain.connect(destination);
-
-    const sampleBuffer = new Float32Array(analyser.fftSize);
-    let lastSpeechAt = Date.now();
-    let adaptiveFloor = 0.008;
-
-    gateTimer = window.setInterval(() => {
-      if (!ctx || ctx.state === 'closed') return;
-      try {
-        analyser.getFloatTimeDomainData(sampleBuffer);
-        let sumSq = 0;
-        for (let i = 0; i < sampleBuffer.length; i += 1) {
-          const s = sampleBuffer[i];
-          sumSq += s * s;
-        }
-        const rms = Math.sqrt(sumSq / sampleBuffer.length);
-        const now = Date.now();
-
-        if (rms < adaptiveFloor * 1.4) {
-          adaptiveFloor = Math.min(0.02, Math.max(0.005, adaptiveFloor * 0.94 + rms * 0.06));
-        }
-
-        const openThreshold = Math.max(0.01, adaptiveFloor * 2.1);
-        if (rms >= openThreshold) {
-          lastSpeechAt = now;
-          gateGain.gain.setTargetAtTime(1.0, ctx.currentTime, 0.015);
-        } else if (now - lastSpeechAt > 280) {
-          // Attenuate steady ambient noise during pauses without chopping word tails
-          gateGain.gain.setTargetAtTime(0.08, ctx.currentTime, 0.065);
-        }
-      } catch {
-        // Ignore transient analyser failures
-      }
-    }, 35);
-
-    const outTrack = destination.stream.getAudioTracks()[0];
-    if (!outTrack) {
-      throw new Error('No processed audio track');
-    }
-
-    const cleanup = () => {
-      if (gateTimer !== null) {
-        window.clearInterval(gateTimer);
-        gateTimer = null;
-      }
-      try {
-        destination.stream.getTracks().forEach((t) => t.stop());
-      } catch {}
-      try {
-        source.disconnect();
-      } catch {}
-      if (ctx && ctx.state !== 'closed') {
-        void ctx.close().catch(() => {});
-      }
-      ctx = null;
-    };
-
-    return { stream: destination.stream, cleanup };
-  } catch {
-    if (gateTimer !== null) {
-      window.clearInterval(gateTimer);
-    }
-    if (ctx && ctx.state !== 'closed') {
-      void ctx.close().catch(() => {});
-    }
-    return { stream: rawStream, cleanup: () => {} };
-  }
+  return { stream: rawStream, cleanup: () => {} };
 }

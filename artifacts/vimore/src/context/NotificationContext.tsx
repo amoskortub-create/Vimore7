@@ -61,6 +61,17 @@ const NotificationContext = createContext<NotificationContextType | undefined>(u
 
 const NOTIFICATION_SOUND = "/sounds/notification.mp3";
 
+function sanitizeNotificationText(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\*\*ViMore Gold & Credits\*\*/gi, '**ViMore Credits**')
+    .replace(/ViMore Gold & Credits/gi, 'ViMore Credits')
+    .replace(/\*\*ViMore Gold\*\*/gi, '**ViMore Stars**')
+    .replace(/ViMore Gold/gi, 'ViMore Stars')
+    .replace(/Every coin you hold/gi, 'Every Credit you hold')
+    .replace(/Buy ViMore Currency/gi, 'Buy ViMore Credits');
+}
+
 function formatTimeAgoSimple(dateStr: string): string {
   const diff = Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000);
   if (diff < 60) return 'Just now';
@@ -113,8 +124,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         .map((doc: any) => ({
           id: doc.$id,
           type: (doc.type as SignalType) || 'SYSTEM',
-          title: doc.title || '',
-          content: doc.content || doc.message || '',
+          title: sanitizeNotificationText(doc.title || ''),
+          content: sanitizeNotificationText(doc.content || doc.message || ''),
           time: formatTimeAgoSimple(doc.$createdAt),
           isRead: doc.is_read === true || doc.is_read === 1 || doc.is_read === 'true',
           recipientId: doc.user_id || doc.recipient_id || '',
@@ -123,7 +134,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           targetUsername: doc.target_username || undefined,
           avatar: doc.avatar || undefined,
           image: doc.image || undefined,
-          actionLabel: doc.action_label || undefined,
+          actionLabel: doc.action_label ? sanitizeNotificationText(doc.action_label) : undefined,
           actionHref: doc.action_href || undefined,
         }));
       setNotifications(mapped);

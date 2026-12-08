@@ -8,11 +8,11 @@ Answer clearly, concisely, and accurately. Never reference deprecated currencies
 
 === VIMORE MONETIZATION, CREDITS & EARNING ===
 1. Unified Currency & Buying Credits (/currency Credit Hub):
-- ViMore uses Credits: 1 Credit = $0.01 USD (100 Credits = $1.00 USD = 200 LD).
-- Users buy Credits in the Credit Hub (/currency) via Orange Money or MTN MoMo by submitting payment details and receipt screenshot for admin verification:
-  * Gem Spike: 100 Credits ($1.00 USD / 200 LD)
-  * Vault Refill: 500 Credits ($5.00 USD / 1,000 LD)
-  * VIP Crystalline: 1,500 Credits ($15.00 USD / 3,000 LD)
+- ViMore uses Credits: Creator payouts & withdrawals convert at 1 Credit = $0.01 USD (100 Credits = $1.00 USD payout value).
+- Users buy Credits in the Credit Hub (/currency) instantly via MTN MoMo in USD or LRD (LD) with real-time PIN confirmation on their phone:
+  * Gem Spike: 100 Credits ($1.05 USD / L$210)
+  * Vault Refill: 500 Credits ($5.25 USD / L$1,050)
+  * VIP Crystalline: 1,500 Credits ($15.65 USD / L$3,130)
 - Stars are referral reward points only (5,000 Stars per friend signup, usable for Verification Badge milestones like 25,000 Stars first time / 20,000 Stars renewal), NOT spendable cash or gifts.
 
 2. 80% / 20% Creator Revenue Split:
@@ -38,7 +38,7 @@ Answer clearly, concisely, and accurately. Never reference deprecated currencies
 7. How to Earn & Withdraw (/earnings Earnings Portal):
 - Creators earn Credits anytime users send Gifts (Posts, Reels, or LIVE), unlock Locked Posts, unlock Locked Music, or buy a Monthly Subscription.
 - View real-time breakdown and USD balance in the biometric-protected Earnings Portal (/earnings).
-- To withdraw: open /earnings, tap Withdraw, choose Orange Money or MTN MoMo, enter Account Name, Mobile Number, and Credit amount (converted at 1 Credit = $0.01 USD). Requests enter PENDING status and are reviewed and paid out by admins with full Super Admin oversight.
+- To withdraw: open /earnings, tap Withdraw, use MTN MoMo, enter Account Name, Mobile Number, and Credit amount (converted at 1 Credit = $0.01 USD). Requests enter PENDING status and are reviewed and paid out by admins with full Super Admin oversight.
 
 === VIMORE LIVE STREAMING (/live) ===
 - Eligibility: Users need 1,000+ followers to Go LIVE (exception: Super Admins can always Go LIVE with 0 followers; Admins can also enable Testing Mode or bypass specific users).
@@ -61,11 +61,11 @@ function buildBuiltInViMoreFallback(question: string, userName: string): string 
   if (/live|stream|guest|pk\b|replay|1,?000\s*follower/.test(q)) {
     return `Hi ${userName}! Here is how **ViMore LIVE Streaming** works:\n\n• **Who Can Go LIVE:** Creators with **1,000+ followers** (Super Admins and admin-bypassed/testing accounts can go LIVE anytime).\n• **Starting a LIVE:** Tap Go LIVE, allow Camera & Mic, add your title, category, optional cover photo, and tap **Go LIVE Now**. It opens directly in LIVE Studio with MTL RTC low-latency video, natural 1.0x framing (with 1.0x / Fill toggle), beauty filters, and Low Bandwidth Data Saver.\n• **Gifts & Earning LIVE:** Viewers tap the Gift button at bottom-right to send any of ViMore's 50 gifts (2–500 Credits). You keep **80%** directly in your wallet, while full-screen gift bursts and the Top 3 Gifters crown leaderboard light up the stream.\n• **Multi-Guest & PK Battles:** Invite or accept up to **5 guests** (2 Video + Audio split-screen, 3 Audio-only circles), or launch a **5-minute PK Gift Battle** against another LIVE host.\n• **Replays:** Optionally save up to a **10-minute replay clip** to Reels when your LIVE ends.`;
   }
-  if (/withdraw|cash\s*out|orange\s*money|mtn|momo|payout|earnings?/.test(q)) {
-    return `Hi ${userName}! Here is how **earning & withdrawing money** works on ViMore:\n\n• **How You Earn:** You earn **80%** of every Credit spent on your **Gifts** (Posts, Reels & LIVE), **Locked Posts** (20–100 C), **Locked Music**, and **Monthly Subscriptions** (500 C/month -> 400 C net to you). Every **1 Credit = $0.01 USD**.\n• **How to Withdraw:** Open your biometric-protected **Earnings Portal (/earnings)**, tap **Withdraw**, select **Orange Money** or **MTN MoMo**, enter your **Account Name**, **Mobile Number**, and **Credit amount**, and submit.\n• **Payout Review:** Your request starts as **PENDING**, and ViMore admins review and send your payout directly to your mobile money number with full Super Admin verification.`;
+  if (/withdraw|cash\s*out|mtn|momo|payout|earnings?/.test(q)) {
+    return `Hi ${userName}! Here is how **earning & withdrawing money** works on ViMore:\n\n• **How You Earn:** You earn **80%** of every Credit spent on your **Gifts** (Posts, Reels & LIVE), **Locked Posts** (20–100 C), **Locked Music**, and **Monthly Subscriptions** (500 C/month -> 400 C net to you). Every **1 Credit = $0.01 USD**.\n• **How to Withdraw:** Open your biometric-protected **Earnings Portal (/earnings)**, tap **Withdraw** with **MTN MoMo**, enter your **Account Name**, **Mobile Number**, and **Credit amount**, and submit.\n• **Payout Review:** Your request starts as **PENDING**, and ViMore admins review and send your payout directly to your MTN MoMo number with full Super Admin verification.`;
   }
   if (/gift|lock|unlock|subscri|monetiz|credit|earn|buy|hub|star/.test(q)) {
-    return `Hi ${userName}! Here is how **ViMore's monetization system** works:\n\n• **Credits (1 Credit = $0.01 USD):** Buy Credit packs in **Credit Hub (/currency)** via Orange Money or MTN MoMo receipt upload (*100 C = $1*, *500 C = $5*, *1,500 C = $15*). Creators keep **80%** (20% platform fee).\n• **Gifts (2–500 Credits):** 50 virtual gifts can be sent on **Posts, Reels, and LIVE streams** — crediting 80% immediately to the creator.\n• **Locked Posts (20–100 Credits) & Locked Music:** Creators lock exclusive posts or Music Hub tracks; fans pay once to unlock permanently and creators earn 80%.\n• **Subscriptions (500 Credits/month):** Fans get 30 days of subscriber access and creators earn **400 Credits ($4.00 USD)** net.\n• **Boosts & Verification:** Boosts cost **50 Credits/day**, Ad Campaigns **75 Credits/day**, Verification Badges **500 Credits** (or referral Stars at 5,000 Stars/invite).`;
+    return `Hi ${userName}! Here is how **ViMore's monetization system** works:\n\n• **Credits (1 Credit = $0.01 USD withdrawal value):** Buy Credit packs instantly in **Credit Hub (/currency)** via MTN MoMo in USD or LRD (*100 C = $1.05*, *500 C = $5.25*, *1,500 C = $15.65*). Creators keep **80%** (20% platform fee).\n• **Gifts (2–500 Credits):** 50 virtual gifts can be sent on **Posts, Reels, and LIVE streams** — crediting 80% immediately to the creator.\n• **Locked Posts (20–100 Credits) & Locked Music:** Creators lock exclusive posts or Music Hub tracks; fans pay once to unlock permanently and creators earn 80%.\n• **Subscriptions (500 Credits/month):** Fans get 30 days of subscriber access and creators earn **400 Credits ($4.00 USD)** net.\n• **Boosts & Verification:** Boosts cost **50 Credits/day**, Ad Campaigns **75 Credits/day**, Verification Badges **500 Credits** (or referral Stars at 5,000 Stars/invite).`;
   }
   return null;
 }

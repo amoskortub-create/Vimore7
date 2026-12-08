@@ -1,7 +1,12 @@
 'use client';
 
 import { ID, BUCKET, getFileUrl } from './appwrite';
-import { chunkedUploadToAppwrite, UPLOAD_CHUNK_SIZE } from './chunked-upload';
+import {
+  chunkedUploadToAppwrite,
+  UPLOAD_CHUNK_SIZE,
+  VIDEO_UPLOAD_CHUNK_SIZE,
+  isVideoUploadFile,
+} from './chunked-upload';
 
 export interface LargeUploadOptions {
   signal?: AbortSignal;
@@ -77,9 +82,13 @@ export async function uploadViaClient(
   bucketId: string,
   customFileId?: string
 ): Promise<string> {
+  const defaultChunkSize =
+    isVideoUploadFile(file) || bucketId === BUCKET.REEL_MEDIA
+      ? VIDEO_UPLOAD_CHUNK_SIZE
+      : UPLOAD_CHUNK_SIZE;
   // Rely on per-chunk stall watchdogs (and Coolify 24h server limit) instead of short wall-clock cutoffs
   return uploadLargeViaClient(file, bucketId, customFileId, {
-    chunkSize: UPLOAD_CHUNK_SIZE,
+    chunkSize: defaultChunkSize,
   });
 }
 
@@ -100,15 +109,19 @@ export async function uploadLargeViaClient(
   const signal = opts?.signal ?? controller?.signal;
 
   try {
-    const preparedFile = file.type.startsWith('image/')
+    const isVideo = isVideoUploadFile(file) || bucketId === BUCKET.REEL_MEDIA;
+    const preparedFile = !isVideo && file.type.startsWith('image/')
       ? await optimizeAndBufferImage(file)
       : file;
+
+    const resolvedChunkSize =
+      opts?.chunkSize ?? (isVideo ? VIDEO_UPLOAD_CHUNK_SIZE : UPLOAD_CHUNK_SIZE);
 
     const res = await chunkedUploadToAppwrite({
       bucketId,
       fileId,
       file: preparedFile,
-      chunkSize: opts?.chunkSize ?? UPLOAD_CHUNK_SIZE,
+      chunkSize: resolvedChunkSize,
       initialOffset: opts?.initialOffset,
       onChunkUploaded: opts?.onChunkUploaded,
       onProgress: opts?.onProgress,

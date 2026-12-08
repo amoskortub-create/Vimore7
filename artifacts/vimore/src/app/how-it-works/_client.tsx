@@ -26,7 +26,7 @@ const FEATURES = [
     points: [
       { icon: Star, text: "Stars — earned by inviting friends. 5,000 Stars per referral." },
       { icon: Gem, text: "Credits — send gifts to creators, unlock posts, and subscribe to creators." },
-      { icon: TrendingUp, text: "1 Credit = $0.01 USD. Withdraw anytime to Orange Money or MTN MoMo." },
+      { icon: TrendingUp, text: "1 Credit = $0.01 USD. Withdraw anytime to MTN MoMo." },
     ],
   },
   {
@@ -36,7 +36,7 @@ const FEATURES = [
     title: "Earning as a Creator",
     points: [
       { icon: TrendingUp, text: "You keep 80% of everything you earn (Gifts, Locked Posts, Subscriptions, LIVE). ViMore takes 20% platform fees." },
-      { icon: Gem, text: "Withdraw your Credits to real money via Orange Money or MTN MoMo." },
+      { icon: Gem, text: "Withdraw your Credits to real money via MTN MoMo." },
       { icon: ShieldCheck, text: "Every payout is reviewed by our admin & AI audit system for security." },
     ],
   },

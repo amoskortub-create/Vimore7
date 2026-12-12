@@ -8,6 +8,7 @@ import { useNotifications } from '@/context/NotificationContext';
 import { useAdminAlerts } from '@/context/AdminAlertsContext';
 import { useFeedSignal } from '@/context/FeedSignalContext';
 import { useNetwork } from '@/context/NetworkContext';
+import { authFetch } from '@/lib/auth-fetch';
 const POST_ACTIVE_PATHS = ['/', '/reels', '/explore'];
 
 function isPostActivePage(pathname: string): boolean {
@@ -269,7 +270,7 @@ export function GlobalRealtimeListener() {
           // AI moderation — fire-and-forget, no await, never blocks the UI
           const textToScan = [payload.content, payload.caption].filter(Boolean).join(' ').trim();
           if ((textToScan || payload.media_url) && payload.$id) {
-            fetch('/api/moderate', {
+            authFetch('/api/moderate', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({

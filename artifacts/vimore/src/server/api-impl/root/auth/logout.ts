@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID } from '@/lib/server-helpers';
+import { APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID, isHttpsRequest } from '@/lib/server-helpers';
 import { extractRequestSessionToken } from '@/lib/session';
 
 export async function POST(req: NextRequest) {
@@ -22,6 +22,12 @@ export async function POST(req: NextRequest) {
   }
 
   const response = NextResponse.json({ ok: true });
-  response.cookies.delete(`a_session_${APPWRITE_PROJECT_ID}`);
+  response.cookies.set(`a_session_${APPWRITE_PROJECT_ID}`, '', {
+    httpOnly: true,
+    secure: isHttpsRequest(req),
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+  });
   return response;
 }

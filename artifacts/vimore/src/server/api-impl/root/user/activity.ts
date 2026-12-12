@@ -6,15 +6,13 @@ import { getAuthenticatedProfile, getClientIp } from '@/lib/server-helpers';
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json().catch(() => ({}));
     const session = await getAuthenticatedProfile(req);
-    const userId = session?.authUser.$id || String(body.userId || '').trim();
-    if (!userId) {
+    if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-
+    const userId = session.authUser.$id;
     const username = String(
-      session?.profileDoc?.username || body.username || 'unknown'
+      session.profileDoc?.username || session.authUser.name || 'unknown'
     ).trim();
     const now = new Date().toISOString();
     const ip = getClientIp(req);

@@ -5,6 +5,7 @@ import {
   APPWRITE_PROJECT_ID,
   getAuthenticatedProfile,
   getClientIp,
+  isHttpsRequest,
   logSecurityEvent,
   verifyUserPassword,
 } from '@/lib/server-helpers';
@@ -113,6 +114,7 @@ export async function POST(req: NextRequest) {
 
     res.cookies.set(`a_session_${APPWRITE_PROJECT_ID}`, '', {
       httpOnly: true,
+      secure: isHttpsRequest(req),
       sameSite: 'lax',
       path: '/',
       maxAge: 0,

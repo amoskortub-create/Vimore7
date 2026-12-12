@@ -1,4 +1,5 @@
 import 'server-only';
+import crypto from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { Query, ID } from 'node-appwrite';
 import { getAdminDatabases, DATABASE_ID } from './appwrite-server';
@@ -279,4 +280,91 @@ export async function findUserByUsername(username: string): Promise<any | null> 
     Query.limit(1),
   ]);
   return res.documents[0] ?? null;
+}
+
+export const VALID_FILE_ID = /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,63}$/;
+
+export function isValidFileId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    VALID_FILE_ID.test(value) &&
+    !value.includes('..')
+  );
+}
+
+export function isHttpsRequest(req: NextRequest | Request): boolean {
+  const forwardedProto = req.headers.get('x-forwarded-proto')?.split(',')[0].trim().toLowerCase();
+  if (forwardedProto) return forwardedProto === 'https';
+  try {
+    return new URL(req.url).protocol === 'https:';
+  } catch {
+    return req.url.startsWith('https://');
+  }
+}
+
+export function timingSafeCompareSecrets(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+const rateLimitBuckets = new Map<string, number[]>();
+
+export function consumeRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): { allowed: boolean; retryAfterSec: number; remaining: number } {
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const prev = rateLimitBuckets.get(key) || [];
+  const active = prev.filter((ts) => ts > cutoff);
+
+  if (rateLimitBuckets.size > 5000) {
+    for (const [k, stamps] of rateLimitBuckets.entries()) {
+      if (stamps.length === 0 || stamps[stamps.length - 1] <= cutoff) {
+        rateLimitBuckets.delete(k);
+      }
+    }
+  }
+
+  if (active.length >= maxRequests) {
+    const oldest = active[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    rateLimitBuckets.set(key, active);
+    return { allowed: false, retryAfterSec, remaining: 0 };
+  }
+
+  active.push(now);
+  rateLimitBuckets.set(key, active);
+  return {
+    allowed: true,
+    retryAfterSec: 0,
+    remaining: Math.max(0, maxRequests - active.length),
+  };
+}
+
+export function sanitizeSafeExternalUrl(raw: unknown, allowTel = false): string {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (/[\u0000-\u001F\u007F]/.test(val)) return '';
+  if (val.startsWith('/')) {
+    if (val.startsWith('//') || val.startsWith('/\\')) return '';
+    return val.slice(0, 1000);
+  }
+  const lower = val.toLowerCase();
+  if (allowTel && lower.startsWith('tel:')) {
+    const body = val.slice(4).trim();
+    return /^[+\d#*().\-\s]{3,64}$/.test(body) ? val.slice(0, 100) : '';
+  }
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString().slice(0, 1000);
+    }
+  } catch {
+    return '';
+  }
+  return '';
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { cn } from "@/lib/utils";
+import { cn, sanitizeSafeHref } from "@/lib/utils";
 import { usePosts } from "@/context/PostContext";
 import { ExternalLink } from "lucide-react";
 
@@ -55,6 +55,17 @@ export function RichText({ content, className, isShared, theme, linkPreview }: R
 
   const isThemed = !!theme;
   const parts = parseRichText(content || '');
+  const safePreviewUrl = sanitizeSafeHref(linkPreview?.url);
+  const safePreviewImage = sanitizeSafeHref(linkPreview?.image);
+  const safePreviewFavicon = sanitizeSafeHref(linkPreview?.favicon);
+  let safePreviewHost = '';
+  if (safePreviewUrl) {
+    try {
+      safePreviewHost = new URL(safePreviewUrl).hostname.replace('www.', '');
+    } catch {
+      safePreviewHost = '';
+    }
+  }
 
   const handleHashtag = (tag: string) => {
     const clean = tag.replace('#', '');
@@ -106,10 +117,12 @@ export function RichText({ content, className, isShared, theme, linkPreview }: R
             );
           }
           if (part.type === 'url') {
+            const safePartUrl = sanitizeSafeHref(part.value);
+            if (!safePartUrl) return <span key={i}>{part.value}</span>;
             return (
               <a
                 key={i}
-                href={part.value}
+                href={safePartUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
@@ -126,9 +139,9 @@ export function RichText({ content, className, isShared, theme, linkPreview }: R
         })}
       </p>
 
-      {linkPreview && linkPreview.url && !isThemed && (
+      {linkPreview && safePreviewUrl && !isThemed && (
         <a
-          href={linkPreview.url}
+          href={safePreviewUrl}
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
@@ -137,10 +150,10 @@ export function RichText({ content, className, isShared, theme, linkPreview }: R
             isShared ? "mt-1" : "mt-2"
           )}
         >
-          {linkPreview.image && (
+          {safePreviewImage && (
             <div className={cn("w-full overflow-hidden bg-secondary/40", isShared ? "h-20" : "h-40")}>
               <img
-                src={linkPreview.image}
+                src={safePreviewImage}
                 alt={linkPreview.title || 'Link preview'}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
@@ -149,10 +162,10 @@ export function RichText({ content, className, isShared, theme, linkPreview }: R
           )}
           <div className="p-3 space-y-1">
             <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              {linkPreview.favicon && (
-                <img src={linkPreview.favicon} alt="" className="h-3.5 w-3.5 rounded-sm" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+              {safePreviewFavicon && (
+                <img src={safePreviewFavicon} alt="" className="h-3.5 w-3.5 rounded-sm" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
               )}
-              <span>{linkPreview.siteName || new URL(linkPreview.url).hostname.replace('www.', '')}</span>
+              <span>{linkPreview.siteName || safePreviewHost}</span>
               <ExternalLink className="h-2.5 w-2.5 ml-auto opacity-50 group-hover:opacity-100" />
             </div>
             {linkPreview.title && (

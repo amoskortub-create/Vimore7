@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { usePosts } from "@/context/PostContext";
 import { authFetch } from "@/lib/auth-fetch";
-import { cn } from "@/lib/utils";
+import { cn, sanitizeSafeHref } from "@/lib/utils";
 import Link from "next/link";
 import { useToast } from "@/hooks/use-toast";
 import ProfileLoading from "@/app/profile/loading";
@@ -163,6 +163,8 @@ export default function ConnectedAppsPage() {
             <div className="bg-white dark:bg-card rounded-[2.5rem] border border-border shadow-xl shadow-black/5 p-2 space-y-1">
               {apps.map((app, idx) => {
                 const scopes = app.scopes.split(" ").filter(Boolean);
+                const safeLogoUrl = sanitizeSafeHref(app.logo_url);
+                const safeWebsiteUrl = sanitizeSafeHref(app.website_url);
                 const grantedDate = app.granted_at
                   ? new Date(app.granted_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
                   : null;
@@ -172,8 +174,8 @@ export default function ConnectedAppsPage() {
                     {idx > 0 && <div className="h-px bg-border mx-4" />}
                     <div className="flex items-start gap-4 p-4 rounded-2xl">
                       <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                        {app.logo_url ? (
-                          <img src={app.logo_url} alt={app.name} className="w-full h-full object-cover" />
+                        {safeLogoUrl ? (
+                          <img src={safeLogoUrl} alt={app.name} className="w-full h-full object-cover" />
                         ) : (
                           <span className="font-black text-primary text-base">{app.name[0]?.toUpperCase()}</span>
                         )}
@@ -183,15 +185,15 @@ export default function ConnectedAppsPage() {
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="font-black text-sm truncate">{app.name}</p>
-                            {app.website_url && (
+                            {safeWebsiteUrl && (
                               <a
-                                href={app.website_url}
+                                href={safeWebsiteUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="text-[10px] text-muted-foreground flex items-center gap-1 hover:text-primary transition-colors w-fit"
                               >
                                 <Globe className="h-3 w-3" />
-                                <span className="truncate max-w-[140px]">{app.website_url.replace(/^https?:\/\//, "")}</span>
+                                <span className="truncate max-w-[140px]">{safeWebsiteUrl.replace(/^https?:\/\//, "")}</span>
                                 <ExternalLink className="h-2.5 w-2.5" />
                               </a>
                             )}

@@ -2,12 +2,24 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Query } from 'node-appwrite';
 import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
 import { COL } from '@/lib/appwrite';
+import { ADMIN_ROLES, getAuthenticatedProfile, type AdminRole } from '@/lib/server-helpers';
 
 export async function GET(req: NextRequest) {
   try {
-    const sellerId = req.nextUrl.searchParams.get('sellerId') || '';
+    const session = await getAuthenticatedProfile(req);
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const sellerId = (req.nextUrl.searchParams.get('sellerId') || '').trim();
     if (!sellerId) {
       return NextResponse.json({ error: 'sellerId required' }, { status: 400 });
+    }
+
+    const role = String(session.profileDoc?.role || 'USER').toUpperCase() as AdminRole;
+    const isAdmin = ADMIN_ROLES.includes(role);
+    if (session.authUser.$id !== sellerId && !isAdmin) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     const db = getAdminDatabases();

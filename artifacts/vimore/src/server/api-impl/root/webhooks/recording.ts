@@ -4,7 +4,7 @@ import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
 import { BUCKET, COL } from '@/lib/appwrite';
 import { MAX_REPLAY_DURATION_SEC } from '@/lib/live-utils';
 import { createLiveReplayPost, uploadBufferToAppwriteBucket } from '@/lib/live-recording';
-import { safeNotify } from '@/lib/server-helpers';
+import { safeNotify, timingSafeCompareSecrets } from '@/lib/server-helpers';
 
 const MAX_WEBHOOK_FILE_BYTES = 250 * 1024 * 1024; // 250 MB safety bound
 const ROOM_NAME_RX = /^vimore_live_[A-Za-z0-9_-]{4,64}$/;
@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
         req.headers.get('x-mtl-webhook-secret') ||
         req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() ||
         '';
-      if (provided !== expectedSecret) {
+      if (!timingSafeCompareSecrets(provided, expectedSecret)) {
         return NextResponse.json({ error: 'Unauthorized webhook caller' }, { status: 401 });
       }
     }

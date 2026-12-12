@@ -110,3 +110,29 @@ export async function safeJson<T = any>(res: Response, fallback: T = {} as T): P
   }
 }
 
+export function sanitizeSafeHref(raw: unknown, allowTel = false): string {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (/[\u0000-\u001F\u007F]/.test(val)) return '';
+  if (val.startsWith('/')) {
+    if (val.startsWith('//') || val.startsWith('/\\')) return '';
+    return val;
+  }
+  const lower = val.toLowerCase();
+  if (allowTel && lower.startsWith('tel:')) {
+    const body = val.slice(4).trim();
+    return /^[+\d#*().\-\s]{3,64}$/.test(body) ? val : '';
+  }
+  if (lower.startsWith('blob:') || lower.startsWith('data:image/')) {
+    return val;
+  }
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}

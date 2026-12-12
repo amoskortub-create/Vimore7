@@ -1,3 +1,14 @@
 {
-  "/coming-soon/page": "app/coming-soon/page.js"
+  "/api/[...path]/route": "app/api/[...path]/route.js",
+  "/api/admin/[...path]/route": "app/api/admin/[...path]/route.js",
+  "/api/oauth/[...path]/route": "app/api/oauth/[...path]/route.js",
+  "/api/vimore/pay/route": "app/api/vimore/pay/route.js",
+  "/api/vimore/pay/status/route": "app/api/vimore/pay/status/route.js",
+  "/api/vimore/webhook/route": "app/api/vimore/webhook/route.js",
+  "/api/vimore/admin/logs/route": "app/api/vimore/admin/logs/route.js",
+  "/api/vimore/admin/balance/route": "app/api/vimore/admin/balance/route.js",
+  "/api/vimore/admin/withdraw/route": "app/api/vimore/admin/withdraw/route.js",
+  "/page": "app/page.js",
+  "/live/page": "app/live/page.js",
+  "/reels/page": "app/reels/page.js"
 }

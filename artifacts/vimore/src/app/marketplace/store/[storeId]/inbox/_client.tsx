@@ -148,12 +148,12 @@ function ChatPanel({
 
   const fetchMsgs = useCallback(async () => {
     try {
-      const res = await fetch(`/api/marketplace/messages/list?clusterId=${encodeURIComponent(conv.clusterId)}`);
+      const res = await authFetch(`/api/marketplace/messages/list?clusterId=${encodeURIComponent(conv.clusterId)}`);
       if (!res.ok) return;
       const data = await res.json().catch(() => ({}));
       setMessages(data.messages || []);
       // Mark as read
-      fetch(`/api/marketplace/messages/list?clusterId=${encodeURIComponent(conv.clusterId)}`, { method: "PATCH" }).catch(() => {});
+      authFetch(`/api/marketplace/messages/list?clusterId=${encodeURIComponent(conv.clusterId)}`, { method: "PATCH" }).catch(() => {});
     } catch {}
   }, [conv.clusterId]);
 
@@ -190,7 +190,7 @@ function ChatPanel({
       };
       setMessages(p => [...p, optimistic]);
 
-      await fetch("/api/marketplace/messages/send", {
+      await authFetch("/api/marketplace/messages/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -445,7 +445,7 @@ export default function StoreInboxPage() {
 
   const fetchConvs = useCallback(async (ownerId: string) => {
     try {
-      const res = await fetch(`/api/marketplace/messages/conversations?sellerId=${encodeURIComponent(ownerId)}`);
+      const res = await authFetch(`/api/marketplace/messages/conversations?sellerId=${encodeURIComponent(ownerId)}`);
       if (!res.ok) return;
       const data = await res.json().catch(() => ({}));
       setConversations(data.conversations || []);
@@ -453,12 +453,15 @@ export default function StoreInboxPage() {
   }, []);
 
   useEffect(() => {
-    if (!store) return;
+    if (!store || !currentUser || currentUser.$id !== store.owner_id) {
+      setConvsLoading(false);
+      return;
+    }
     setConvsLoading(true);
     fetchConvs(store.owner_id).finally(() => setConvsLoading(false));
     pollRef.current = setInterval(() => fetchConvs(store.owner_id), 8000);
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
-  }, [store, fetchConvs]);
+  }, [store, currentUser, fetchConvs]);
 
   if (isLoading || storeLoading) {
     return (

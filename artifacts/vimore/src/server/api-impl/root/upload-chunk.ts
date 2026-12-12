@@ -1,15 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { BUCKET } from '@/lib/appwrite';
-import { APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID } from '@/lib/server-helpers';
+import { APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID, isValidFileId } from '@/lib/server-helpers';
 import { getSessionUser } from '@/lib/session';
 
 const ALLOWED_BUCKETS = new Set<string>(Object.values(BUCKET));
+const MAX_CHUNK_BYTES = 25 * 1024 * 1024;
 
 export async function POST(req: NextRequest) {
   try {
     const session = await getSessionUser(req);
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const declaredLength = Number(req.headers.get('content-length') || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_CHUNK_BYTES + 1024 * 1024) {
+      return NextResponse.json({ error: 'Chunk exceeds maximum 25 MB limit.' }, { status: 413 });
     }
 
     const apiKey = process.env.APPWRITE_API_KEY || '';
@@ -38,11 +44,14 @@ export async function POST(req: NextRequest) {
       if (!(file instanceof Blob)) {
         return NextResponse.json({ error: 'Missing file payload.' }, { status: 400 });
       }
+      if (file.size > MAX_CHUNK_BYTES) {
+        return NextResponse.json({ error: 'Chunk exceeds maximum 25 MB limit.' }, { status: 413 });
+      }
 
       const arrayBuf = await file.arrayBuffer();
       fileBuf = Buffer.from(arrayBuf);
-      rawName = ((file as File).name || 'upload.bin').replace(/[\r\n"]/g, '_');
-      mimeType = ((file as File).type || 'application/octet-stream').replace(/[\r\n]/g, '');
+      rawName = ((file as File).name || 'upload.bin').replace(/[/\\"\r\n\u0000-\u001F]/g, '_').slice(0, 180) || 'upload.bin';
+      mimeType = ((file as File).type || 'application/octet-stream').replace(/[\r\n\u0000-\u001F]/g, '').slice(0, 120) || 'application/octet-stream';
       contentRange = contentRange || String(incoming.get('contentRange') || '').trim();
       appwriteId = appwriteId || String(incoming.get('appwriteId') || '').trim();
     } else {
@@ -60,14 +69,24 @@ export async function POST(req: NextRequest) {
       } catch {
         // fallback to raw header
       }
-      rawName = decodedName.replace(/[\r\n"]/g, '_');
-      mimeType = (req.headers.get('x-file-type') || 'application/octet-stream').replace(/[\r\n]/g, '');
+      rawName = decodedName.replace(/[/\\"\r\n\u0000-\u001F]/g, '_').slice(0, 180) || 'upload.bin';
+      mimeType = (req.headers.get('x-file-type') || 'application/octet-stream').replace(/[\r\n\u0000-\u001F]/g, '').slice(0, 120) || 'application/octet-stream';
       const arrayBuf = await req.arrayBuffer();
       fileBuf = Buffer.from(arrayBuf);
     }
 
+    if (fileId !== 'unique()' && !isValidFileId(fileId)) {
+      return NextResponse.json({ error: 'Invalid fileId.' }, { status: 400 });
+    }
+    if (appwriteId && !isValidFileId(appwriteId)) {
+      return NextResponse.json({ error: 'Invalid appwriteId.' }, { status: 400 });
+    }
+
     if (fileBuf.byteLength === 0) {
       return NextResponse.json({ error: 'Empty file payload.' }, { status: 400 });
+    }
+    if (fileBuf.byteLength > MAX_CHUNK_BYTES) {
+      return NextResponse.json({ error: 'Chunk exceeds maximum 25 MB limit.' }, { status: 413 });
     }
 
     const boundary = `----ViMoreChunk${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;

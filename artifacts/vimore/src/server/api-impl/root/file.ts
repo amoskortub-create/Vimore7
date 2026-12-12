@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { BUCKET } from '@/lib/appwrite';
-import { APPWRITE_ENDPOINT, APPWRITE_PROJECT_ID } from '@/lib/server-helpers';
+import { Query } from 'node-appwrite';
+import { BUCKET, COL } from '@/lib/appwrite';
+import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
+import {
+  ADMIN_ROLES,
+  APPWRITE_ENDPOINT,
+  APPWRITE_PROJECT_ID,
+  getAuthenticatedProfile,
+  isValidFileId,
+  type AdminRole,
+} from '@/lib/server-helpers';
 
 const ALLOWED_BUCKETS = new Set<string>(Object.values(BUCKET));
-const VALID_FILE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,35}$/;
 
 export async function GET(
   req: NextRequest,
@@ -15,8 +23,44 @@ export async function GET(
     return NextResponse.json({ error: 'Bucket not found' }, { status: 404 });
   }
 
-  if (!VALID_FILE_ID.test(fileId)) {
+  if (!isValidFileId(fileId)) {
     return NextResponse.json({ error: 'Invalid file ID' }, { status: 400 });
+  }
+
+  const isPrivateReceiptBucket = bucket === BUCKET.PAYMENT_SCREENSHOTS;
+  if (isPrivateReceiptBucket) {
+    const session = await getAuthenticatedProfile(req);
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    const role = String(session.profileDoc?.role || 'USER').toUpperCase() as AdminRole;
+    const isAdmin = ADMIN_ROLES.includes(role);
+    if (!isAdmin) {
+      const db = getAdminDatabases();
+      const payRes = await db
+        .listDocuments(DATABASE_ID, COL.PAYMENT_REQUESTS, [
+          Query.equal('screenshot_id', fileId),
+          Query.limit(1),
+        ])
+        .catch(() => ({ documents: [] as any[] }));
+      const paymentDoc = payRes.documents[0];
+      if (paymentDoc && paymentDoc.user_id !== session.authUser.$id) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      if (!paymentDoc) {
+        // Also check if attached to a withdrawal proof (which belongs to withdrawal user + admin)
+        const wdRes = await db
+          .listDocuments(DATABASE_ID, COL.WITHDRAWAL_REQUESTS, [
+            Query.equal('proof_image_id', fileId),
+            Query.limit(1),
+          ])
+          .catch(() => ({ documents: [] as any[] }));
+        const wdDoc = wdRes.documents[0];
+        if (wdDoc && wdDoc.user_id !== session.authUser.$id) {
+          return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+        }
+      }
+    }
   }
 
   const apiKey = process.env.APPWRITE_API_KEY || '';
@@ -44,7 +88,7 @@ export async function GET(
 
     const upstream = await fetch(upstreamUrl, {
       headers: upstreamHeaders,
-      cache: range || !hasPreview ? 'no-store' : 'force-cache',
+      cache: isPrivateReceiptBucket || range || !hasPreview ? 'no-store' : 'force-cache',
     });
 
     if (!upstream.ok) {
@@ -57,7 +101,11 @@ export async function GET(
     const headers = new Headers();
     const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
     headers.set('Content-Type', contentType);
-    headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    headers.set('X-Content-Type-Options', 'nosniff');
+    headers.set(
+      'Cache-Control',
+      isPrivateReceiptBucket ? 'private, no-store' : 'public, max-age=31536000, immutable'
+    );
     const contentLength = upstream.headers.get('content-length');
     if (contentLength) headers.set('Content-Length', contentLength);
     const contentRange = upstream.headers.get('content-range');

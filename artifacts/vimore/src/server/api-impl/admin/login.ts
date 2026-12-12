@@ -5,14 +5,24 @@ import {
   APPWRITE_ENDPOINT,
   APPWRITE_PROJECT_ID,
   ADMIN_ROLES,
+  consumeRateLimit,
   extractSessionCookie,
   logSecurityEvent,
   getClientIp,
+  isHttpsRequest,
   type AdminRole,
 } from '@/lib/server-helpers';
 
 export async function POST(req: NextRequest) {
   try {
+    const rl = consumeRateLimit(`admin-login:${getClientIp(req)}`, 15, 5 * 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Too many admin sign-in attempts. Please wait a few minutes.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const rawIdentifier = String(body.identifier || '').trim();
     const password = String(body.password || '');
@@ -70,12 +80,24 @@ export async function POST(req: NextRequest) {
       details: authorized ? `Role ${role} signed into Command Core` : `Unauthorized role ${role}`,
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       authorized,
       session: authorized ? secret : undefined,
       userId,
       role,
     });
+
+    if (authorized) {
+      response.cookies.set(`a_session_${APPWRITE_PROJECT_ID}`, secret, {
+        httpOnly: true,
+        secure: isHttpsRequest(req),
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 60 * 60 * 24 * 30,
+      });
+    }
+
+    return response;
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Admin login failed.' }, { status: 500 });
   }

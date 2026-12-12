@@ -80,6 +80,7 @@ import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Progress } from "@/components/ui/progress";
 import { optimizeAndBufferImage, uploadLargeViaClient } from "@/lib/upload";
+import { authFetch } from "@/lib/auth-fetch";
 import { BUCKET_IMAGES, getFileUrl } from "@/lib/appwrite";
 import {
   validateAndCompressVideo,
@@ -292,7 +293,7 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
         setIsFetchingPreview(true);
         urlDebounceRef.current = setTimeout(async () => {
           try {
-            const res = await fetch(`/api/link-preview?url=${encodeURIComponent(foundUrl)}`);
+            const res = await authFetch(`/api/link-preview?url=${encodeURIComponent(foundUrl)}`);
             if (res.ok) {
               const data = await res.json().catch(() => ({}));
               if (data.url) setLinkPreview(data);

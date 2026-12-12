@@ -4,7 +4,12 @@ import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
 import { COL } from '@/lib/appwrite';
 import { CREDIT_PRICES } from '@/lib/credit-pricing';
 import { roundCredits } from '@/lib/transaction-fee';
-import { getAuthenticatedProfile, getUserBalance } from '@/lib/server-helpers';
+import {
+  getAuthenticatedProfile,
+  getUserBalance,
+  isValidFileId,
+  sanitizeSafeExternalUrl,
+} from '@/lib/server-helpers';
 import { AD_PLACEMENTS, serializePlacements } from '@/lib/ad-placement';
 
 const COST_PER_DAY = CREDIT_PRICES.adPerDay;
@@ -17,18 +22,21 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const businessName = String(body.businessName || '').trim();
-    const details = String(body.details || '').trim();
-    const actionUrl = String(body.actionUrl || '').trim();
-    const actionLabel = String(body.actionLabel || 'Learn More').trim();
+    const businessName = String(body.businessName || '').trim().slice(0, 120);
+    const details = String(body.details || '').trim().slice(0, 1500);
+    const actionUrl = sanitizeSafeExternalUrl(body.actionUrl, true);
+    const actionLabel = String(body.actionLabel || 'Learn More').trim().slice(0, 60) || 'Learn More';
     const placement = serializePlacements(body.placements ?? body.placement ?? AD_PLACEMENTS);
     const days = Math.min(90, Math.max(5, Math.floor(Number(body.days || 5))));
-    const mediaUrl = String(body.mediaUrl || '').trim();
+    const mediaUrl = sanitizeSafeExternalUrl(body.mediaUrl);
     const mediaId = String(body.mediaId || '').trim();
-    const contactType = String(body.contactType || 'url').trim();
+    const contactType = String(body.contactType || 'url').trim().slice(0, 32);
 
     if (!businessName || !details || !mediaUrl) {
       return NextResponse.json({ error: 'Missing required campaign fields' }, { status: 400 });
+    }
+    if (mediaId && !isValidFileId(mediaId)) {
+      return NextResponse.json({ error: 'Invalid mediaId' }, { status: 400 });
     }
 
     const cost = roundCredits(days * COST_PER_DAY);

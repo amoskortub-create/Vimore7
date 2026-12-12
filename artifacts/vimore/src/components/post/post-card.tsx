@@ -54,7 +54,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { OnlineIndicator } from "@/components/ui/online-indicator";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
-import { cn, parseFollowerCount, saveFileToDevice, isTextForeignToUser } from "@/lib/utils";
+import { cn, parseFollowerCount, saveFileToDevice, isTextForeignToUser, sanitizeSafeHref } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Carousel, CarouselContent, CarouselItem, CarouselNext, CarouselPrevious } from "@/components/ui/carousel";
 import { Input } from "@/components/ui/input";
@@ -776,33 +776,36 @@ export function PostCard(props: PostCardProps) {
                 <Badge className="bg-primary/10 text-primary border-none text-[8px] font-black h-4 px-1.5 uppercase shrink-0">Sponsored</Badge>
               </div>
             )}
-            {actionUrl ? (
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <LinkIcon className="h-3 w-3 text-muted-foreground/60 shrink-0" />
-                  <span className="text-[10px] text-muted-foreground/60 truncate">{actionUrl}</span>
+            {(() => {
+              const safeActionUrl = sanitizeSafeHref(actionUrl, true);
+              return safeActionUrl ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <LinkIcon className="h-3 w-3 text-muted-foreground/60 shrink-0" />
+                    <span className="text-[10px] text-muted-foreground/60 truncate">{safeActionUrl}</span>
+                  </div>
+                  <a
+                    href={safeActionUrl}
+                    target={safeActionUrl.startsWith('http') ? '_blank' : '_self'}
+                    rel="noopener noreferrer"
+                    onClick={(e) => { e.stopPropagation(); recordCampaignClick($id); }}
+                    className="flex items-center justify-center gap-2 w-full bg-primary text-white py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest hover:bg-primary/90 active:scale-[0.98] transition-all shadow-lg shadow-primary/20"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {actionLabel || 'Learn More'}
+                  </a>
                 </div>
+              ) : (
                 <a
-                  href={actionUrl}
-                  target={actionUrl.startsWith('http') ? '_blank' : '_self'}
-                  rel="noopener noreferrer"
-                  onClick={(e) => { e.stopPropagation(); recordCampaignClick($id); }}
-                  className="flex items-center justify-center gap-2 w-full bg-primary text-white py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest hover:bg-primary/90 active:scale-[0.98] transition-all shadow-lg shadow-primary/20"
+                  href="#"
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); recordCampaignClick($id); }}
+                  className="flex items-center justify-center gap-2 w-full bg-primary/10 text-primary border border-primary/20 py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest hover:bg-primary/20 active:scale-[0.98] transition-all"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" />
+                  <Zap className="h-3.5 w-3.5" />
                   {actionLabel || 'Learn More'}
                 </a>
-              </div>
-            ) : (
-              <a
-                href="#"
-                onClick={(e) => { e.preventDefault(); e.stopPropagation(); recordCampaignClick($id); }}
-                className="flex items-center justify-center gap-2 w-full bg-primary/10 text-primary border border-primary/20 py-3 rounded-2xl font-black text-[11px] uppercase tracking-widest hover:bg-primary/20 active:scale-[0.98] transition-all"
-              >
-                <Zap className="h-3.5 w-3.5" />
-                {actionLabel || 'Learn More'}
-              </a>
-            )}
+              );
+            })()}
           </div>
         )}
 

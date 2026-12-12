@@ -43,15 +43,24 @@ interface MktMessage {
 }
 
 // ─── Guest identity helpers ───────────────────────────────────────────────────
+function generateRandomGuestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return "guest_" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return "guest_" + Date.now().toString(36) + Math.random().toString(36).slice(2);
+}
+
 function getOrCreateGuestId(): string {
   try {
     const stored = localStorage.getItem("mkt_guest_id");
     if (stored) return stored;
-    const id = "guest_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const id = generateRandomGuestId();
     localStorage.setItem("mkt_guest_id", id);
     return id;
   } catch {
-    return "guest_" + Math.random().toString(36).slice(2);
+    return generateRandomGuestId();
   }
 }
 
@@ -148,12 +157,17 @@ export default function MarketplaceChatPage() {
   const fetchMessages = useCallback(async () => {
     if (!clusterId) return;
     try {
-      const res = await fetch(`/api/marketplace/messages/list?clusterId=${encodeURIComponent(clusterId)}`);
+      const url = `/api/marketplace/messages/list?clusterId=${encodeURIComponent(clusterId)}`;
+      const res = currentUser
+        ? await authFetch(url)
+        : await fetch(url, {
+            headers: guestId ? { "x-mkt-guest-id": guestId } : undefined,
+          });
       if (!res.ok) return;
       const data = await res.json().catch(() => ({}));
       setMessages(data.messages || []);
     } catch {}
-  }, [clusterId]);
+  }, [clusterId, currentUser, guestId]);
 
   useEffect(() => {
     if (!clusterId) return;
@@ -202,21 +216,31 @@ export default function MarketplaceChatPage() {
       };
       setMessages(prev => [...prev, optimistic]);
 
-      const res = await fetch("/api/marketplace/messages/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          clusterId,
-          sellerId,
-          senderName: myName,
-          senderId: myId,
-          text: opts.text,
-          type: opts.type || "text",
-          mediaUrl: opts.mediaUrl,
-          mediaId: opts.mediaId,
-          voiceDuration: opts.voiceDuration,
-        }),
+      const payload = JSON.stringify({
+        clusterId,
+        sellerId,
+        senderName: myName,
+        senderId: myId,
+        text: opts.text,
+        type: opts.type || "text",
+        mediaUrl: opts.mediaUrl,
+        mediaId: opts.mediaId,
+        voiceDuration: opts.voiceDuration,
       });
+      const res = currentUser
+        ? await authFetch("/api/marketplace/messages/send", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: payload,
+          })
+        : await fetch("/api/marketplace/messages/send", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(guestId ? { "x-mkt-guest-id": guestId } : {}),
+            },
+            body: payload,
+          });
       if (!res.ok) {
         setMessages(prev => prev.filter(m => m.$id !== optimistic.$id));
       } else {
@@ -225,7 +249,7 @@ export default function MarketplaceChatPage() {
     } finally {
       setSending(false);
     }
-  }, [myId, myName, clusterId, sellerId, fetchMessages]);
+  }, [myId, myName, clusterId, sellerId, currentUser, guestId, fetchMessages]);
 
   const handleSendText = async () => {
     if (!text.trim() && !mediaPreview) return;

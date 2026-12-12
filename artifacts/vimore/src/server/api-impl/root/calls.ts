@@ -34,10 +34,20 @@ export async function POST(req: NextRequest) {
       const participantIds: string[] = Array.isArray(body.participantIds) ? body.participantIds : [];
       const type = body.type === 'video' ? 'video' : 'audio';
       if (!groupId) return NextResponse.json({ error: 'groupId required' }, { status: 400 });
+
+      const membership = await db.listDocuments(DATABASE_ID, COL.CLUSTER_MEMBERS, [
+        Query.equal('cluster_id', groupId),
+        Query.equal('user_id', userId),
+        Query.limit(1),
+      ]).catch(() => ({ documents: [] as any[] }));
+      if (membership.documents.length === 0) {
+        return NextResponse.json({ error: 'Forbidden: not a member of this group' }, { status: 403 });
+      }
+
       const channelId = `group_call_${groupId}`;
       const now = new Date().toISOString();
 
-      const targets = [...new Set(participantIds.filter((id) => id && id !== userId))];
+      const targets = [...new Set(participantIds.map((id) => String(id || '').trim()).filter((id) => id && id !== userId))].slice(0, 25);
       if (targets.length === 0) targets.push(userId);
 
       const calls = [];
@@ -63,6 +73,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'callDocId and calleeId required' }, { status: 400 });
       }
       const existing = await db.getDocument(DATABASE_ID, COL.CALLS, callDocId);
+      if (existing.caller_id !== userId && existing.callee_id !== userId) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
       const doc = await db.createDocument(DATABASE_ID, COL.CALLS, ID.unique(), {
         channel_id: existing.channel_id,
         caller_id: userId,

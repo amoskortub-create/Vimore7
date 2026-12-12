@@ -11,7 +11,7 @@ import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { databases, DATABASE_ID, COL, ID } from "@/lib/appwrite";
 import Image from "next/image";
-import { cn } from "@/lib/utils";
+import { cn, sanitizeSafeHref } from "@/lib/utils";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -367,17 +367,21 @@ export function StoryViewer() {
                         </p>
                       )}
                     </div>
-                    {currentStoryCampaign.action_url && (
-                      <a
-                        href={currentStoryCampaign.action_url}
-                        target={currentStoryCampaign.action_url.startsWith('http') ? '_blank' : '_self'}
-                        rel="noopener noreferrer"
-                        onClick={(e) => { e.stopPropagation(); recordCampaignClick(currentStoryCampaign.$id); }}
-                        className="inline-flex items-center gap-2 bg-white text-black font-black uppercase text-[11px] tracking-widest px-6 py-3 rounded-full shadow-xl hover:bg-white/90 active:scale-95 transition-all"
-                      >
-                        {currentStoryCampaign.action_label || 'Learn More'} <ChevronRight className="h-3.5 w-3.5" />
-                      </a>
-                    )}
+                    {(() => {
+                      const safeActionUrl = sanitizeSafeHref(currentStoryCampaign.action_url, true);
+                      if (!safeActionUrl) return null;
+                      return (
+                        <a
+                          href={safeActionUrl}
+                          target={safeActionUrl.startsWith('http') ? '_blank' : '_self'}
+                          rel="noopener noreferrer"
+                          onClick={(e) => { e.stopPropagation(); recordCampaignClick(currentStoryCampaign.$id); }}
+                          className="inline-flex items-center gap-2 bg-white text-black font-black uppercase text-[11px] tracking-widest px-6 py-3 rounded-full shadow-xl hover:bg-white/90 active:scale-95 transition-all"
+                        >
+                          {currentStoryCampaign.action_label || 'Learn More'} <ChevronRight className="h-3.5 w-3.5" />
+                        </a>
+                      );
+                    })()}
                   </div>
                 </>
               ) : (

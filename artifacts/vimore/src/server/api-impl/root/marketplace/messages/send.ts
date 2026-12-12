@@ -2,28 +2,73 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ID } from 'node-appwrite';
 import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
 import { COL } from '@/lib/appwrite';
-import { safeNotify } from '@/lib/server-helpers';
+import {
+  consumeRateLimit,
+  getAuthenticatedProfile,
+  getClientIp,
+  isValidFileId,
+  safeNotify,
+  sanitizeSafeExternalUrl,
+  timingSafeCompareSecrets,
+} from '@/lib/server-helpers';
+
+const MKT_CLUSTER_RX = /^mkt_([a-zA-Z0-9-]+)_([a-zA-Z0-9_-]{1,100})$/;
+const ALLOWED_TYPES = new Set(['text', 'voice', 'photo', 'image', 'product']);
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json().catch(() => ({}));
-    const clusterId = String(body.clusterId || '').trim();
-    const senderId = String(body.senderId || '').trim();
-    const senderName = String(body.senderName || 'Guest').trim();
-    const rawTarget = String(body.sellerId || body.receiverId || '').trim();
-
-    if (!clusterId || !clusterId.startsWith('mkt_') || !senderId) {
-      return NextResponse.json({ error: 'clusterId and senderId are required' }, { status: 400 });
+    const rl = consumeRateLimit(`mkt-send:${getClientIp(req)}`, 40, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Rate limit exceeded' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+      );
     }
 
-    let receiverId = rawTarget;
-    if (!receiverId) {
-      const parts = clusterId.split('_');
-      if (parts.length >= 3) {
-        const sId = parts[1];
-        const bId = parts.slice(2).join('_');
-        receiverId = senderId === sId ? bId : sId;
-      }
+    const body = await req.json().catch(() => ({}));
+    const clusterId = String(body.clusterId || '').trim();
+    const match = clusterId.match(MKT_CLUSTER_RX);
+    if (!match) {
+      return NextResponse.json({ error: 'Valid marketplace clusterId is required' }, { status: 400 });
+    }
+    const clusterSellerId = match[1];
+    const clusterBuyerId = match[2];
+
+    const session = await getAuthenticatedProfile(req);
+    const guestToken = (req.headers.get('x-mkt-guest-id') || '').trim();
+    const isGuestAuthorized =
+      clusterBuyerId.startsWith('guest_') &&
+      Boolean(guestToken) &&
+      timingSafeCompareSecrets(guestToken, clusterBuyerId);
+
+    let senderId = '';
+    let senderName = 'Guest';
+
+    if (session && (session.authUser.$id === clusterSellerId || session.authUser.$id === clusterBuyerId)) {
+      senderId = session.authUser.$id;
+      senderName = String(
+        session.profileDoc?.name || session.profileDoc?.username || body.senderName || 'ViMore User'
+      )
+        .trim()
+        .slice(0, 80);
+    } else if (isGuestAuthorized) {
+      senderId = clusterBuyerId;
+      senderName = String(body.senderName || 'Guest').trim().slice(0, 80) || 'Guest';
+    } else if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    } else {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const receiverId = senderId === clusterSellerId ? clusterBuyerId : clusterSellerId;
+    const msgType = ALLOWED_TYPES.has(String(body.type || 'text')) ? String(body.type || 'text') : 'text';
+    const text = body.text ? String(body.text).slice(0, 2000) : '';
+    const mediaUrl = body.mediaUrl ? sanitizeSafeExternalUrl(body.mediaUrl) : '';
+    const mediaId = body.mediaId && isValidFileId(String(body.mediaId).trim()) ? String(body.mediaId).trim() : '';
+    const voiceDuration = body.voiceDuration ? String(body.voiceDuration).slice(0, 32) : '';
+
+    if (!text.trim() && !mediaUrl && !mediaId) {
+      return NextResponse.json({ error: 'Message content is required' }, { status: 400 });
     }
 
     const db = getAdminDatabases();
@@ -32,11 +77,11 @@ export async function POST(req: NextRequest) {
       sender_id: senderId,
       sender_name: senderName,
       receiver_id: receiverId || senderId,
-      text: body.text ? String(body.text) : '',
-      type: String(body.type || 'text'),
-      media_url: body.mediaUrl ? String(body.mediaUrl) : undefined,
-      media_id: body.mediaId ? String(body.mediaId) : undefined,
-      voice_duration: body.voiceDuration ? String(body.voiceDuration) : undefined,
+      text,
+      type: msgType,
+      media_url: mediaUrl || undefined,
+      media_id: mediaId || undefined,
+      voice_duration: voiceDuration || undefined,
       is_read: false,
     });
 
@@ -47,7 +92,7 @@ export async function POST(req: NextRequest) {
         from_user_name: senderName,
         type: 'MESSAGE',
         title: `Marketplace message from ${senderName}`,
-        content: body.text ? String(body.text).slice(0, 120) : 'Sent an attachment',
+        content: text ? text.slice(0, 120) : 'Sent an attachment',
         action_href: '/marketplace',
       });
     }

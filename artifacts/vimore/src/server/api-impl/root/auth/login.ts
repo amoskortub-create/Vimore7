@@ -5,8 +5,10 @@ import { COL } from '@/lib/appwrite';
 import {
   APPWRITE_ENDPOINT,
   APPWRITE_PROJECT_ID,
+  consumeRateLimit,
   extractSessionCookie,
   getClientIp,
+  isHttpsRequest,
   logSecurityEvent,
 } from '@/lib/server-helpers';
 
@@ -99,6 +101,14 @@ async function resolveEmailFromIdentifier(identifier: string): Promise<string | 
 
 export async function POST(req: NextRequest) {
   try {
+    const rl = consumeRateLimit(`auth-login:${getClientIp(req)}`, 20, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Too many login attempts. Please wait a minute and try again.', code: 429 },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const rawIdentifier = String(body.email || body.identifier || '').trim();
     const password = String(body.password || '');
@@ -198,6 +208,7 @@ export async function POST(req: NextRequest) {
 
     response.cookies.set(`a_session_${APPWRITE_PROJECT_ID}`, secret, {
       httpOnly: true,
+      secure: isHttpsRequest(req),
       sameSite: 'lax',
       path: '/',
       maxAge: 60 * 60 * 24 * 30,

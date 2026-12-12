@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ID, Query } from 'node-appwrite';
 import { COL } from '@/lib/appwrite';
 import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
-import { getAuthenticatedProfile, safeNotify } from '@/lib/server-helpers';
+import {
+  getAuthenticatedProfile,
+  isValidFileId,
+  safeNotify,
+  sanitizeSafeExternalUrl,
+} from '@/lib/server-helpers';
 import { CREDIT_LIMITS } from '@/lib/credit-pricing';
 
 export async function POST(req: NextRequest) {
@@ -17,17 +22,27 @@ export async function POST(req: NextRequest) {
     const userId = session.authUser.$id;
     const profileDoc = session.profileDoc;
 
-    const content = typeof body.content === 'string' ? body.content : '';
+    const content = typeof body.content === 'string' ? body.content.slice(0, 5000) : '';
     const hashtags = Array.isArray(body.hashtags)
-      ? body.hashtags.map((t: unknown) => String(t)).filter(Boolean).slice(0, 30)
+      ? body.hashtags.map((t: unknown) => String(t).trim().slice(0, 64)).filter(Boolean).slice(0, 30)
       : [];
     const taggedUsers = Array.isArray(body.tagged_users)
-      ? body.tagged_users.map((u: unknown) => String(u)).filter(Boolean).slice(0, 25)
+      ? body.tagged_users
+          .map((u: unknown) => String(u).trim())
+          .filter((u: string) => /^[a-zA-Z0-9._-]{1,64}$/.test(u))
+          .slice(0, 25)
       : [];
     const imageIds = Array.isArray(body.image_ids)
-      ? body.image_ids.map((id: unknown) => String(id)).filter(Boolean).slice(0, 10)
+      ? body.image_ids
+          .map((id: unknown) => String(id).trim())
+          .filter((id: string) => isValidFileId(id))
+          .slice(0, 10)
       : [];
-    const videoId = typeof body.video_id === 'string' && body.video_id.trim() ? body.video_id.trim() : '';
+    const rawVideoId = typeof body.video_id === 'string' ? body.video_id.trim() : '';
+    if (rawVideoId && !isValidFileId(rawVideoId)) {
+      return NextResponse.json({ error: 'Invalid video_id' }, { status: 400 });
+    }
+    const videoId = rawVideoId;
 
     const docData: Record<string, any> = {
       user_id: userId,
@@ -45,13 +60,32 @@ export async function POST(req: NextRequest) {
 
     if (hashtags.length > 0) docData.hashtags = hashtags;
     if (taggedUsers.length > 0) docData.tagged_users = taggedUsers;
-    if (typeof body.link_preview === 'string' && body.link_preview) docData.link_preview = body.link_preview;
+    if (typeof body.link_preview === 'string' && body.link_preview) {
+      try {
+        const parsedPreview = JSON.parse(body.link_preview);
+        if (parsedPreview && typeof parsedPreview === 'object') {
+          const safeUrl = sanitizeSafeExternalUrl(parsedPreview.url);
+          if (safeUrl) {
+            docData.link_preview = JSON.stringify({
+              ...parsedPreview,
+              url: safeUrl,
+              image: parsedPreview.image ? sanitizeSafeExternalUrl(parsedPreview.image) : '',
+              images: Array.isArray(parsedPreview.images)
+                ? parsedPreview.images.map((u: unknown) => sanitizeSafeExternalUrl(u)).filter(Boolean).slice(0, 3)
+                : undefined,
+            }).slice(0, 4000);
+          }
+        }
+      } catch {
+        // ignore invalid link preview JSON
+      }
+    }
     if (imageIds.length > 0) docData.image_ids = imageIds;
     if (videoId) docData.video_id = videoId;
-    if (typeof body.theme === 'string' && body.theme) docData.theme = body.theme;
-    if (typeof body.image_filter === 'string' && body.image_filter) docData.image_filter = body.image_filter;
-    if (typeof body.feeling === 'string' && body.feeling) docData.feeling = body.feeling;
-    if (typeof body.location === 'string' && body.location) docData.location = body.location;
+    if (typeof body.theme === 'string' && body.theme) docData.theme = body.theme.slice(0, 64);
+    if (typeof body.image_filter === 'string' && body.image_filter) docData.image_filter = body.image_filter.slice(0, 64);
+    if (typeof body.feeling === 'string' && body.feeling) docData.feeling = body.feeling.slice(0, 100);
+    if (typeof body.location === 'string' && body.location) docData.location = body.location.slice(0, 120);
     if (docData.is_locked) {
       const rawPrice = Number(body.unlock_price ?? CREDIT_LIMITS.lockPostMin);
       const clampedPrice = Number.isFinite(rawPrice)
@@ -61,9 +95,9 @@ export async function POST(req: NextRequest) {
     } else if (typeof body.unlock_price === 'number' && Number.isFinite(body.unlock_price)) {
       docData.unlock_price = body.unlock_price;
     }
-    if (typeof body.poll === 'string' && body.poll) docData.poll = body.poll;
+    if (typeof body.poll === 'string' && body.poll) docData.poll = body.poll.slice(0, 4000);
     if (typeof body.shared_post_data === 'string' && body.shared_post_data) {
-      docData.shared_post_data = body.shared_post_data;
+      docData.shared_post_data = body.shared_post_data.slice(0, 8000);
     }
 
     const doc = await db.createDocument(DATABASE_ID, COL.POSTS, ID.unique(), docData);

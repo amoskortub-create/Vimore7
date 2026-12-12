@@ -1,9 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { Query } from 'node-appwrite';
 import { DATABASE_ID, getAdminDatabases, getAdminStorage } from '@/lib/appwrite-server';
 import { BUCKET, COL } from '@/lib/appwrite';
 import { createLiveReplayPost } from '@/lib/live-recording';
-import { getAuthenticatedProfile, safeNotify } from '@/lib/server-helpers';
+import { getAuthenticatedProfile, isValidFileId, safeNotify } from '@/lib/server-helpers';
 import { MAX_REPLAY_DURATION_SEC } from '@/lib/live-utils';
+
+async function safeDeleteUnreferencedReelFile(
+  db: ReturnType<typeof getAdminDatabases>,
+  fileId: string
+): Promise<void> {
+  if (!isValidFileId(fileId)) return;
+  try {
+    const [byVideo, byMedia] = await Promise.all([
+      db.listDocuments(DATABASE_ID, COL.POSTS, [Query.equal('video_id', fileId), Query.limit(1)]),
+      db.listDocuments(DATABASE_ID, COL.POSTS, [Query.equal('media_url', fileId), Query.limit(1)]),
+    ]);
+    if (byVideo.documents.length > 0 || byMedia.documents.length > 0) return;
+    await getAdminStorage().deleteFile(BUCKET.REEL_MEDIA, fileId).catch(() => {});
+  } catch {
+    // non-fatal
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -23,6 +41,15 @@ export async function POST(req: NextRequest) {
     if (!liveId) {
       return NextResponse.json({ error: 'liveId is required' }, { status: 400 });
     }
+    if (videoFileId && !isValidFileId(videoFileId)) {
+      return NextResponse.json({ error: 'Invalid videoFileId' }, { status: 400 });
+    }
+    if (coverFileId && !isValidFileId(coverFileId)) {
+      return NextResponse.json({ error: 'Invalid coverFileId' }, { status: 400 });
+    }
+    if (rawFileId && !isValidFileId(rawFileId)) {
+      return NextResponse.json({ error: 'Invalid rawFileId' }, { status: 400 });
+    }
 
     const db = getAdminDatabases();
     const liveDoc = await db.getDocument(DATABASE_ID, COL.LIVES, liveId).catch(() => null);
@@ -33,14 +60,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Only the LIVE host can save a replay' }, { status: 403 });
     }
 
-    // Delete any temporary raw full recording if provided
+    // Delete any temporary raw full recording if provided and unreferenced
     if (rawFileId && rawFileId !== videoFileId) {
-      await getAdminStorage().deleteFile(BUCKET.REEL_MEDIA, rawFileId).catch(() => {});
+      await safeDeleteUnreferencedReelFile(db, rawFileId);
     }
 
     if (liveDoc.save_replay === false || clipMode === 'discard') {
       if (videoFileId) {
-        await getAdminStorage().deleteFile(BUCKET.REEL_MEDIA, videoFileId).catch(() => {});
+        await safeDeleteUnreferencedReelFile(db, videoFileId);
       }
       await db.updateDocument(DATABASE_ID, COL.LIVES, liveId, {
         replay_clip_mode: 'discarded',
@@ -51,7 +78,7 @@ export async function POST(req: NextRequest) {
     // Idempotency guard: if MTL RTC webhook already saved this replay, clean up duplicate upload & return existing postId
     if (liveDoc.replay_post_id) {
       if (videoFileId) {
-        await getAdminStorage().deleteFile(BUCKET.REEL_MEDIA, videoFileId).catch(() => {});
+        await safeDeleteUnreferencedReelFile(db, videoFileId);
       }
       return NextResponse.json({
         ok: true,

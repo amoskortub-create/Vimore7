@@ -5,7 +5,11 @@ import { getMessaging } from 'firebase-admin/messaging';
 import { Query } from 'node-appwrite';
 import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
 import { COL } from '@/lib/appwrite';
-import { getAuthenticatedProfile } from '@/lib/server-helpers';
+import {
+  consumeRateLimit,
+  getAuthenticatedProfile,
+  sanitizeSafeExternalUrl,
+} from '@/lib/server-helpers';
 
 function getFirebaseMessaging() {
   const projectId = process.env.FIREBASE_PROJECT_ID;
@@ -33,9 +37,40 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const rl = consumeRateLimit(`push-send:${session.authUser.$id}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Too many push requests' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
-    const userIds: string[] = Array.isArray(body.userIds) ? body.userIds : [];
-    const payload = body.payload || {};
+    const rawUserIds: unknown[] = Array.isArray(body.userIds) ? body.userIds : [];
+    const userIds: string[] = Array.from(
+      new Set<string>(
+        rawUserIds
+          .map((id: unknown) => String(id || '').trim())
+          .filter((id: string) => /^[a-zA-Z0-9._-]{1,64}$/.test(id))
+      )
+    ).slice(0, 50);
+
+    const rawPayload = body.payload && typeof body.payload === 'object' ? body.payload : {};
+    const cleanData: Record<string, string> = {};
+    if (rawPayload.data && typeof rawPayload.data === 'object') {
+      for (const [k, v] of Object.entries(rawPayload.data).slice(0, 20)) {
+        const cleanKey = String(k || '').trim().slice(0, 64);
+        if (cleanKey) cleanData[cleanKey] = String(v ?? '').slice(0, 256);
+      }
+    }
+    const payload = {
+      title: String(rawPayload.title || 'ViMore').trim().slice(0, 120),
+      body: String(rawPayload.body || '').trim().slice(0, 300),
+      ...(rawPayload.url ? { url: sanitizeSafeExternalUrl(rawPayload.url) } : {}),
+      ...(rawPayload.icon ? { icon: sanitizeSafeExternalUrl(rawPayload.icon) } : {}),
+      ...(rawPayload.tag ? { tag: String(rawPayload.tag).slice(0, 64) } : {}),
+      data: cleanData,
+    };
 
     if (userIds.length === 0) {
       return NextResponse.json({ ok: true, sent: 0 });
@@ -57,7 +92,7 @@ export async function POST(req: NextRequest) {
 
     const db = getAdminDatabases();
     const users = await db.listDocuments(DATABASE_ID, COL.USERS, [
-      Query.equal('$id', userIds.slice(0, 50)),
+      Query.equal('$id', userIds),
       Query.limit(50),
     ]);
 

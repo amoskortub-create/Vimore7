@@ -14,12 +14,11 @@ export async function POST(req: NextRequest) {
     }
 
     const session = await getAuthenticatedProfile(req);
-    const targetUserId = session?.authUser.$id || String(body.userId || '').trim();
-    if (!targetUserId) {
+    if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-
-    if (session && body.userId && body.userId !== session.authUser.$id) {
+    const targetUserId = session.authUser.$id;
+    if (body.userId && body.userId !== targetUserId) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 

@@ -378,7 +378,14 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
               placeholder="Type a high-velocity message..." 
               className={cn("h-12 border-none rounded-2xl px-6 pr-12 bg-secondary/30", isViewOnceEnabled && "italic font-bold")}
               value={text}
-              onChange={(e) => { setText(e.target.value); if (e.target.value) onTyping?.(); else onStopTyping?.(); }}
+              onChange={(e) => {
+                setText(e.target.value);
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('vimore:chat-typing', { detail: { active: Boolean(e.target.value) } }));
+                }
+                if (e.target.value) onTyping?.();
+                else onStopTyping?.();
+              }}
               onKeyDown={handleKeyDown}
             />
             <div className="absolute right-2 top-1/2 -translate-y-1/2">

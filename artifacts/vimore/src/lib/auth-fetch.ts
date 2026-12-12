@@ -125,7 +125,7 @@ export async function authFetch(
   const bypassPaths = [
     '/api/auth/', '/api/presence', '/api/notifications', '/api/messages',
     '/api/calls', '/api/admin/', '/api/payment/', '/api/withdraw',
-    '/api/monetization/', '/api/push/', '/api/user/activity',
+    '/api/monetization/', '/api/push/', '/api/user/activity', '/api/ads/',
   ];
   const canCache = Boolean(
     typeof window !== 'undefined' &&

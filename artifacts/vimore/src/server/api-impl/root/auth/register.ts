@@ -4,11 +4,22 @@ import { getAdminUsers } from '@/lib/appwrite-server';
 import {
   APPWRITE_ENDPOINT,
   APPWRITE_PROJECT_ID,
+  consumeRateLimit,
   extractSessionCookie,
+  getClientIp,
+  isHttpsRequest,
 } from '@/lib/server-helpers';
 
 export async function POST(req: NextRequest) {
   try {
+    const rl = consumeRateLimit(`auth-register:${getClientIp(req)}`, 10, 10 * 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Too many registration attempts. Please try again later.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
@@ -55,6 +66,7 @@ export async function POST(req: NextRequest) {
 
     response.cookies.set(`a_session_${APPWRITE_PROJECT_ID}`, secret, {
       httpOnly: true,
+      secure: isHttpsRequest(req),
       sameSite: 'lax',
       path: '/',
       maxAge: 60 * 60 * 24 * 30,

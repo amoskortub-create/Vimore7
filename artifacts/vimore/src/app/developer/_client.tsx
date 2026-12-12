@@ -19,6 +19,7 @@ import {
   Loader2, ShieldCheck, AlertTriangle, Zap, ArrowLeft,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { sanitizeSafeHref } from "@/lib/utils";
 import { LiteLink as Link } from "@/components/ui/lite-link";
 
 interface OAuthApp {
@@ -239,22 +240,25 @@ export default function DeveloperPage() {
           </div>
         ) : (
           <div className="space-y-3">
-            {apps.map((app) => (
+            {apps.map((app) => {
+              const safeLogoUrl = sanitizeSafeHref(app.logo_url);
+              const safeWebsiteUrl = sanitizeSafeHref(app.website_url);
+              return (
               <div key={app.$id} className="bg-card border border-border rounded-2xl p-4 space-y-3">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                    {app.logo_url ? (
-                      <img src={app.logo_url} alt={app.name} className="w-full h-full object-cover" />
+                    {safeLogoUrl ? (
+                      <img src={safeLogoUrl} alt={app.name} className="w-full h-full object-cover" />
                     ) : (
                       <span className="font-black text-primary text-sm">{app.name[0]}</span>
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="font-black truncate">{app.name}</p>
-                    {app.website_url && (
-                      <a href={app.website_url} target="_blank" rel="noopener noreferrer"
+                    {safeWebsiteUrl && (
+                      <a href={safeWebsiteUrl} target="_blank" rel="noopener noreferrer"
                         className="text-xs text-muted-foreground flex items-center gap-1 hover:text-primary">
-                        <Globe className="h-3 w-3" />{app.website_url}
+                        <Globe className="h-3 w-3" />{safeWebsiteUrl}
                       </a>
                     )}
                   </div>
@@ -293,7 +297,8 @@ export default function DeveloperPage() {
                   Created {new Date(app.created_at).toLocaleDateString()}
                 </p>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -6,6 +6,7 @@ import {
   extractSessionCookie,
   getAuthenticatedProfile,
   getClientIp,
+  isHttpsRequest,
   logSecurityEvent,
   verifyUserPassword,
 } from '@/lib/server-helpers';
@@ -116,6 +117,7 @@ export async function POST(req: NextRequest) {
     if (freshSecret) {
       res.cookies.set(`a_session_${APPWRITE_PROJECT_ID}`, freshSecret, {
         httpOnly: true,
+        secure: isHttpsRequest(req),
         sameSite: 'lax',
         path: '/',
         maxAge: 60 * 60 * 24 * 30,

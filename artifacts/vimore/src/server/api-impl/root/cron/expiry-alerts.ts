@@ -1,11 +1,36 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { Query } from 'node-appwrite';
 import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
 import { COL } from '@/lib/appwrite';
-import { safeNotify } from '@/lib/server-helpers';
+import {
+  consumeRateLimit,
+  getAuthenticatedProfile,
+  safeNotify,
+  timingSafeCompareSecrets,
+} from '@/lib/server-helpers';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const configuredCronSecret = process.env.CRON_SECRET || '';
+    const headerSecret =
+      req.headers.get('x-cron-secret') ||
+      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() ||
+      '';
+    const hasCronSecret =
+      Boolean(configuredCronSecret) &&
+      timingSafeCompareSecrets(headerSecret, configuredCronSecret);
+
+    if (!hasCronSecret) {
+      const session = await getAuthenticatedProfile(req);
+      if (!session) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+      const cooldown = consumeRateLimit('cron:expiry-alerts:global', 1, 10 * 60_000);
+      if (!cooldown.allowed) {
+        return NextResponse.json({ ok: true, throttled: true });
+      }
+    }
+
     const db = getAdminDatabases();
     const now = new Date();
     const in72h = new Date(now.getTime() + 72 * 60 * 60 * 1000).toISOString();

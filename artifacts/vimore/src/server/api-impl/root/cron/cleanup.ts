@@ -1,7 +1,12 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { Query } from 'node-appwrite';
 import { DATABASE_ID, getAdminDatabases, getAdminUsers } from '@/lib/appwrite-server';
 import { COL } from '@/lib/appwrite';
+import {
+  consumeRateLimit,
+  getAuthenticatedProfile,
+  timingSafeCompareSecrets,
+} from '@/lib/server-helpers';
 
 async function deleteAllMatching(
   db: ReturnType<typeof getAdminDatabases>,
@@ -25,8 +30,28 @@ async function deleteAllMatching(
   return totalDeleted;
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const configuredCronSecret = process.env.CRON_SECRET || '';
+    const headerSecret =
+      req.headers.get('x-cron-secret') ||
+      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() ||
+      '';
+    const hasCronSecret =
+      Boolean(configuredCronSecret) &&
+      timingSafeCompareSecrets(headerSecret, configuredCronSecret);
+
+    if (!hasCronSecret) {
+      const session = await getAuthenticatedProfile(req);
+      if (!session) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+      const cooldown = consumeRateLimit('cron:cleanup:global', 1, 10 * 60_000);
+      if (!cooldown.allowed) {
+        return NextResponse.json({ ok: true, throttled: true });
+      }
+    }
+
     const db = getAdminDatabases();
     const adminUsers = getAdminUsers();
     const now = new Date().toISOString();
@@ -90,6 +115,27 @@ export async function GET() {
           is_active: false,
         });
         campaigns += 1;
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      const expiredNetworkAds = await db.listDocuments(DATABASE_ID, COL.ADS_NETWORK, [
+        Query.equal('is_active', true),
+        Query.lessThan('expires_at', now),
+        Query.limit(100),
+      ]);
+      for (const doc of expiredNetworkAds.documents) {
+        await db.updateDocument(DATABASE_ID, COL.ADS_NETWORK, doc.$id, {
+          status: 'EXPIRED',
+          is_active: false,
+        });
+        campaigns += 1;
+      }
+      if (expiredNetworkAds.documents.length > 0) {
+        const { invalidateAdsNetworkCache } = await import('@/lib/ads-network-server');
+        invalidateAdsNetworkCache();
       }
     } catch {
       // ignore

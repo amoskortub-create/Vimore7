@@ -51,6 +51,10 @@ const PwaInstallPrompt = dynamic(
   () => import("@/components/layout/pwa-install-prompt").then((m) => m.PwaInstallPrompt),
   { ssr: false }
 );
+const ViMorePushAdBanner = dynamic(
+  () => import("@/components/ad/vimore-push-ad-banner").then((m) => m.ViMorePushAdBanner),
+  { ssr: false }
+);
 
 const GlobalRealtimeListener = dynamic(
   () => import("@/components/layout/global-realtime").then((m) => m.GlobalRealtimeListener),
@@ -110,6 +114,7 @@ export function DeferredGlobalPortals() {
     <>
       <PwaInstallPrompt />
       <SwUpdateNotifier />
+      <ViMorePushAdBanner />
       <AdPortal />
       <PostPortal />
       <ImageViewerPortal />

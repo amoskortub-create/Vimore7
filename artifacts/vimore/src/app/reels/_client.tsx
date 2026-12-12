@@ -33,7 +33,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { Input } from "@/components/ui/input";
-import { cn, saveFileToDevice } from "@/lib/utils";
+import { cn, saveFileToDevice, sanitizeSafeHref } from "@/lib/utils";
 import { usePosts } from "@/context/PostContext";
 import { useLive, type LiveStreamDoc } from "@/context/LiveContext";
 import { LiveReelsCard } from "@/components/live/LivePreviewWidgets";
@@ -965,20 +965,24 @@ const ReelItem = memo(function ReelItem({
             <p className="text-white/50 text-[10px] font-bold uppercase tracking-widest mb-1">ViMore Official</p>
             <p className="text-white font-black text-base drop-shadow mb-1">{reel.campaignTitle}</p>
             <p className="text-white/80 text-sm leading-snug line-clamp-2 drop-shadow-sm mb-3">{reel.content}</p>
-            {reel.actionUrl && reel.actionLabel && (
-              <a
-                href={reel.actionUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  recordCampaignClick?.(reel.$id);
-                }}
-                className="pointer-events-auto inline-flex items-center gap-2 bg-primary text-white text-sm font-black px-4 py-2 rounded-full shadow-lg active:scale-95 transition-transform"
-              >
-                {reel.actionLabel}
-              </a>
-            )}
+            {(() => {
+              const safeActionUrl = sanitizeSafeHref(reel.actionUrl, true);
+              if (!safeActionUrl || !reel.actionLabel) return null;
+              return (
+                <a
+                  href={safeActionUrl}
+                  target={safeActionUrl.startsWith('http') ? '_blank' : '_self'}
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    recordCampaignClick?.(reel.$id);
+                  }}
+                  className="pointer-events-auto inline-flex items-center gap-2 bg-primary text-white text-sm font-black px-4 py-2 rounded-full shadow-lg active:scale-95 transition-transform"
+                >
+                  {reel.actionLabel}
+                </a>
+              );
+            })()}
           </>
         ) : (
           <>

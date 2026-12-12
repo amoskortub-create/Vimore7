@@ -2,7 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ID } from 'node-appwrite';
 import { COL } from '@/lib/appwrite';
 import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
-import { getAuthenticatedProfile } from '@/lib/server-helpers';
+import {
+  getAuthenticatedProfile,
+  isValidFileId,
+  sanitizeSafeExternalUrl,
+} from '@/lib/server-helpers';
+
+const ALLOWED_STORY_TYPES = new Set(['image', 'video', 'audio', 'text']);
 
 export async function POST(req: NextRequest) {
   try {
@@ -12,11 +18,19 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const rawMediaUrl = String(body.rawMediaUrl || '').trim();
+    const rawMediaUrl = body.rawMediaUrl ? sanitizeSafeExternalUrl(body.rawMediaUrl) : '';
     const mediaId = body.mediaId ? String(body.mediaId).trim() : '';
-    const type = String(body.type || 'image').trim() || 'image';
+    if (mediaId && !isValidFileId(mediaId)) {
+      return NextResponse.json({ error: 'Invalid mediaId' }, { status: 400 });
+    }
+    const rawType = String(body.type || 'image').trim().toLowerCase();
+    const type = ALLOWED_STORY_TYPES.has(rawType) ? rawType : 'image';
     const duration = Math.max(1, Math.min(90, Number(body.duration) || 5));
-    const text = typeof body.text === 'string' && body.text.trim() ? body.text.trim() : '';
+    const text = typeof body.text === 'string' && body.text.trim() ? body.text.trim().slice(0, 500) : '';
+
+    if (!rawMediaUrl && !mediaId && !text) {
+      return NextResponse.json({ error: 'Story media or text is required' }, { status: 400 });
+    }
 
     const db = getAdminDatabases();
     const expires_at = new Date(Date.now() + 86400000).toISOString();

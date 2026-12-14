@@ -38,6 +38,8 @@ import { usePosts } from "@/context/PostContext";
 import { useLive, type LiveStreamDoc } from "@/context/LiveContext";
 import { LiveReelsCard } from "@/components/live/LivePreviewWidgets";
 import { useAdPortal } from "@/context/AdPortalContext";
+import { useSeekableVideo, toSeekableVideoUrl } from "@/hooks/use-seekable-video";
+import { VideoSeekBar } from "@/components/ui/video-seek-bar";
 import {
   buildRandomAdSlots,
   isCampaignActiveAndValid,
@@ -502,10 +504,7 @@ const ReelItem = memo(function ReelItem({
   const { toast } = useToast();
   const [showHeart, setShowHeart] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
   const [hasVideoError, setHasVideoError] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
   const [seekFlash, setSeekFlash] = useState<'left' | 'right' | null>(null);
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
   const [localLikes, setLocalLikes] = useState(reel.likes || 0);
@@ -517,13 +516,23 @@ const ReelItem = memo(function ReelItem({
   const soundAudioRef = useRef<HTMLAudioElement | null>(null);
   const seenMarkedRef = useRef(false);
 
+  const seekableVideoUrl = useMemo(() => toSeekableVideoUrl(reel.videoUrl), [reel.videoUrl]);
+  const seek = useSeekableVideo({
+    videoElement,
+    src: seekableVideoUrl,
+    onFatalError: () => {
+      if (shouldMountVideo) setHasVideoError(true);
+    },
+  });
+  const { isPlaying, duration, displayTime, isDragging, isSeekingLoading, seekTo, togglePlay, resetPosition } = seek;
+
   useEffect(() => {
     setLocalLikes(reel.likes || 0);
   }, [reel.likes]);
 
   useEffect(() => {
     setHasVideoError(false);
-  }, [reel.videoUrl, shouldMountVideo]);
+  }, [seekableVideoUrl, shouldMountVideo]);
 
   const combinedVideoRef = useCallback((el: HTMLVideoElement | null) => {
     setVideoElement(el);
@@ -537,8 +546,7 @@ const ReelItem = memo(function ReelItem({
   // Release hardware video decoder and buffers whenever this reel is lazy-unmounted or leaves viewport
   useEffect(() => {
     if (!shouldMountVideo) {
-      setIsPlaying(false);
-      setCurrentTime(0);
+      resetPosition();
     }
     if (!videoElement) return;
     return () => {
@@ -548,7 +556,7 @@ const ReelItem = memo(function ReelItem({
         videoElement.load();
       } catch { /* ignore */ }
     };
-  }, [videoElement, shouldMountVideo]);
+  }, [videoElement, shouldMountVideo, resetPosition]);
 
   useEffect(() => {
     return () => {
@@ -557,30 +565,6 @@ const ReelItem = memo(function ReelItem({
       if (heartTimerRef.current) clearTimeout(heartTimerRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    if (!videoElement) return;
-    const handleTimeUpdate = () => setCurrentTime(videoElement.currentTime);
-    const handleLoadedMetadata = () => setDuration(videoElement.duration || 0);
-    const handlePlay = () => setIsPlaying(true);
-    const handlePause = () => setIsPlaying(false);
-    const handleError = () => {
-      setIsPlaying(false);
-      if (shouldMountVideo) setHasVideoError(true);
-    };
-    videoElement.addEventListener('timeupdate', handleTimeUpdate);
-    videoElement.addEventListener('loadedmetadata', handleLoadedMetadata);
-    videoElement.addEventListener('play', handlePlay);
-    videoElement.addEventListener('pause', handlePause);
-    videoElement.addEventListener('error', handleError);
-    return () => {
-      videoElement.removeEventListener('timeupdate', handleTimeUpdate);
-      videoElement.removeEventListener('loadedmetadata', handleLoadedMetadata);
-      videoElement.removeEventListener('play', handlePlay);
-      videoElement.removeEventListener('pause', handlePause);
-      videoElement.removeEventListener('error', handleError);
-    };
-  }, [videoElement, shouldMountVideo]);
 
   // Mark reel as seen after 2s of active play or track campaign impression
   useEffect(() => {
@@ -703,13 +687,13 @@ const ReelItem = memo(function ReelItem({
       }
       if (x < width * 0.35) {
         triggerHaptic(20);
-        if (videoElement) videoElement.currentTime = Math.max(0, videoElement.currentTime - 10);
+        seekTo(Math.max(0, displayTime - 10), { resumePlay: isPlaying });
         setSeekFlash('left');
         if (seekTimerRef.current) clearTimeout(seekTimerRef.current);
         seekTimerRef.current = setTimeout(() => setSeekFlash(null), 700);
       } else if (x > width * 0.65) {
         triggerHaptic(20);
-        if (videoElement) videoElement.currentTime = Math.min(videoElement.duration || 0, videoElement.currentTime + 10);
+        seekTo(Math.min(duration || 0, displayTime + 10), { resumePlay: isPlaying });
         setSeekFlash('right');
         if (seekTimerRef.current) clearTimeout(seekTimerRef.current);
         seekTimerRef.current = setTimeout(() => setSeekFlash(null), 700);
@@ -727,10 +711,7 @@ const ReelItem = memo(function ReelItem({
     } else {
       lastTapRef.current = now;
       singleTapTimerRef.current = setTimeout(() => {
-        if (videoElement) {
-          if (videoElement.paused) videoElement.play().catch(() => {});
-          else videoElement.pause();
-        }
+        togglePlay();
         singleTapTimerRef.current = null;
       }, 300);
     }
@@ -775,22 +756,22 @@ const ReelItem = memo(function ReelItem({
         />
       )}
 
-      {/* Video — lazy-mounted (active-only in Lite mode, +/-1 window otherwise) */}
-      {shouldMountVideo && reel.videoUrl && !hasVideoError ? (
+      {/* Video — lazy-mounted (active-only in Lite mode, +/-1 window otherwise). Keep element alive during seek/retry. */}
+      {shouldMountVideo && seekableVideoUrl ? (
         <video
           ref={combinedVideoRef}
-          src={netTier === 'lite' && !posterUrl && !isPlaying ? `${reel.videoUrl}#t=0.05` : reel.videoUrl}
+          src={seekableVideoUrl}
           poster={posterUrl}
           loop={netTier !== 'lite'}
           playsInline
           muted={isMuted}
-          preload={netTier === 'lite' ? (posterUrl ? 'none' : 'metadata') : (isActive ? 'auto' : 'metadata')}
+          preload="metadata"
           className="absolute inset-0 w-full h-full object-cover"
           style={{ filter: videoFilter, transform: videoMirror ? 'scaleX(-1)' : undefined }}
         />
       ) : null}
 
-      {hasVideoError && (
+      {hasVideoError && !isSeekingLoading && (
         <div className="absolute inset-0 z-[2] flex flex-col items-center justify-center bg-black/70 pointer-events-none px-6 text-center">
           <Film className="w-10 h-10 text-white/40 mb-2" />
           <p className="text-white/70 text-xs font-bold">Video unavailable right now</p>
@@ -844,10 +825,20 @@ const ReelItem = memo(function ReelItem({
       )}
 
       {/* Paused overlay */}
-      {!isPlaying && Boolean(reel.videoUrl) && (
+      {!isPlaying && !isDragging && !isSeekingLoading && Boolean(seekableVideoUrl) && (
         <div className="absolute inset-0 flex items-center justify-center z-20 pointer-events-none">
           <div className="w-18 h-18 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center border border-white/20 shadow-2xl" style={{ width: 72, height: 72 }}>
             <Play className="w-9 h-9 text-white fill-white ml-1" />
+          </div>
+        </div>
+      )}
+
+      {/* Seek loading indicator */}
+      {isSeekingLoading && Boolean(seekableVideoUrl) && (
+        <div className="absolute inset-0 flex items-center justify-center z-20 pointer-events-none">
+          <div className="px-3.5 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/15 flex items-center gap-2 text-white text-xs font-bold shadow-lg">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <span>Loading...</span>
           </div>
         </div>
       )}
@@ -1038,55 +1029,7 @@ const ReelItem = memo(function ReelItem({
 
       {/* ── Progress bar ── */}
       <div className="absolute bottom-0 left-0 right-0 z-30 px-3 pb-3 pt-1">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              if (videoElement) {
-                if (videoElement.paused) videoElement.play().catch(() => {});
-                else videoElement.pause();
-              }
-            }}
-            className="w-7 h-7 rounded-xl bg-black/50 backdrop-blur-sm border border-white/10 flex items-center justify-center flex-shrink-0 active:scale-90 transition-transform"
-          >
-            {isPlaying ? (
-              <svg className="w-3.5 h-3.5 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
-            ) : (
-              <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
-            )}
-          </button>
-          <div
-            className="flex-1 h-1 bg-white/20 rounded-full relative cursor-pointer"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (!videoElement || !duration) return;
-              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              videoElement.currentTime = ratio * duration;
-            }}
-            onPointerDown={(e) => { e.stopPropagation(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }}
-            onPointerMove={(e) => {
-              if (e.buttons !== 1) return;
-              e.stopPropagation();
-              if (!videoElement || !duration) return;
-              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              videoElement.currentTime = ratio * duration;
-            }}
-          >
-            <div
-              className="h-full bg-gradient-to-r from-primary to-purple-500 rounded-full transition-none"
-              style={{ width: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
-            />
-            <div
-              className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 bg-white rounded-full shadow-md -translate-x-1/2 border-2 border-primary"
-              style={{ left: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
-            />
-          </div>
-          <span className="text-white/50 text-[9px] font-bold tabular-nums flex-shrink-0">
-            {Math.floor(currentTime / 60)}:{String(Math.floor(currentTime % 60)).padStart(2, '0')} / {Math.floor(duration / 60)}:{String(Math.floor(duration % 60)).padStart(2, '0')}
-          </span>
-        </div>
+        <VideoSeekBar seek={seek} />
       </div>
 
     </div>
@@ -1318,6 +1261,9 @@ export default function ReelsPage() {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
   const containerRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
+  const lastAutoHandledIdxRef = useRef<number | null>(null);
 
   const registerVideoRef = useCallback((index: number, el: HTMLVideoElement | null) => {
     videoRefs.current[index] = el;
@@ -1339,12 +1285,13 @@ export default function ReelsPage() {
           const video = videoRefs.current[idx];
           if (entry.isIntersecting) {
             setActiveIndex(idx);
-            if (video) {
+            if (video && lastAutoHandledIdxRef.current !== idx) {
+              lastAutoHandledIdxRef.current = idx;
               video.muted = isMutedRef.current;
               if (pageTier !== 'lite') video.play().catch(() => {});
               else try { video.pause(); } catch {}
             }
-          } else if (video) {
+          } else if (video && idx !== activeIndexRef.current) {
             try {
               video.pause();
               video.currentTime = 0;
@@ -1389,15 +1336,22 @@ export default function ReelsPage() {
     };
   }, [activeFeed.length, pageTier, reelTab]);
 
-  // Ensure newly mounted active video starts playing smoothly after entering viewport
   useEffect(() => {
     const video = videoRefs.current[activeIndex];
     if (!video) return;
     video.muted = isMuted;
-    if (pageTier !== 'lite' && video.src) {
+  }, [activeIndex, isMuted]);
+
+  // Ensure newly mounted active video starts playing smoothly only when activeIndex changes
+  useEffect(() => {
+    const video = videoRefs.current[activeIndex];
+    if (!video) return;
+    video.muted = isMutedRef.current;
+    if (pageTier !== 'lite' && video.src && lastAutoHandledIdxRef.current !== activeIndex) {
+      lastAutoHandledIdxRef.current = activeIndex;
       video.play().catch(() => {});
     }
-  }, [activeIndex, isMuted, pageTier, activeFeed.length, visibleWindowIndices]);
+  }, [activeIndex, pageTier, visibleWindowIndices]);
 
   // Pin only lightweight poster thumbnails (never full multi-MB videos, which double memory/bandwidth during playback)
   useEffect(() => {

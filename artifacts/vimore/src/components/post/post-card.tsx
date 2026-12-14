@@ -5,6 +5,8 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import Image from "next/image";
 import { IOSImage } from "@/components/ui/ios-image";
 import { IOSVideo } from "@/components/ui/ios-video";
+import { VideoSeekBar } from "@/components/ui/video-seek-bar";
+import { useSeekableVideo, toSeekableVideoUrl } from "@/hooks/use-seekable-video";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import Link from "next/link";
@@ -177,28 +179,23 @@ interface PostCardProps {
 }
 
 function FeedVideo({ videoUrl, postId, isShared, isReel, preferHd }: { videoUrl: string; postId: string; isShared: boolean; isReel: boolean; preferHd?: boolean }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
   const [isMuted, setIsMuted] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
   const [hasActivated, setHasActivated] = useState(false);
   const { tier } = useNetwork();
   const allowAutoplay = tier === 'rich' || Boolean(preferHd && tier !== 'lite');
+  const seekableVideoUrl = useMemo(() => toSeekableVideoUrl(videoUrl), [videoUrl]);
 
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    const onPlay = () => setIsPlaying(true);
-    const onPause = () => setIsPlaying(false);
-    const onEnded = () => setIsPlaying(false);
-    video.addEventListener('play', onPlay);
-    video.addEventListener('pause', onPause);
-    video.addEventListener('ended', onEnded);
-    return () => {
-      video.removeEventListener('play', onPlay);
-      video.removeEventListener('pause', onPause);
-      video.removeEventListener('ended', onEnded);
-    };
-  }, [videoUrl]);
+  const setCombinedVideoRef = (el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    setVideoElement((prev) => (prev === el ? prev : el));
+  };
+
+  const seek = useSeekableVideo({
+    videoElement,
+    src: seekableVideoUrl,
+  });
 
   useEffect(() => {
     const onVisChange = () => {
@@ -218,11 +215,13 @@ function FeedVideo({ videoUrl, postId, isShared, isReel, preferHd }: { videoUrl:
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting && document.visibilityState === 'visible') {
-            video.play().catch(() => {
-              video.muted = true;
-              setIsMuted(true);
-              video.play().catch(() => {});
-            });
+            if (!seek.isDragging) {
+              video.play().catch(() => {
+                video.muted = true;
+                setIsMuted(true);
+                video.play().catch(() => {});
+              });
+            }
           } else {
             video.pause();
           }
@@ -232,7 +231,8 @@ function FeedVideo({ videoUrl, postId, isShared, isReel, preferHd }: { videoUrl:
     );
     observer.observe(video);
     return () => observer.disconnect();
-  }, [videoUrl, allowAutoplay]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seekableVideoUrl, allowAutoplay]);
 
   const togglePlayOrMute = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -243,11 +243,7 @@ function FeedVideo({ videoUrl, postId, isShared, isReel, preferHd }: { videoUrl:
       video.play().catch(() => {});
       return;
     }
-    if (video.paused) {
-      video.play().catch(() => {});
-    } else {
-      video.pause();
-    }
+    seek.togglePlay();
   };
 
   const toggleMute = (e: React.MouseEvent) => {
@@ -260,36 +256,36 @@ function FeedVideo({ videoUrl, postId, isShared, isReel, preferHd }: { videoUrl:
     });
   };
 
-  const displayVideoUrl = allowAutoplay || hasActivated ? videoUrl : `${videoUrl}#t=0.05`;
-
   return (
     <div
       className={cn("relative mt-2 rounded-lg overflow-hidden bg-black cursor-pointer aspect-[4/5]", isShared ? "-mx-1" : "-mx-3 sm:mx-0")}
       onClick={togglePlayOrMute}
     >
       <IOSVideo
-        ref={videoRef}
-        src={displayVideoUrl}
+        ref={setCombinedVideoRef}
+        src={seekableVideoUrl}
         className="w-full h-full object-cover"
         playsInline
         loop={tier !== 'lite'}
         muted={isMuted}
-        controls={allowAutoplay || hasActivated}
-        preload={preferHd && tier !== 'lite' ? "auto" : "metadata"}
+        controls={false}
+        preload="metadata"
       />
-      {!isPlaying && (
+      {!seek.isPlaying && !seek.isDragging && !seek.isSeekingLoading && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/20 pointer-events-none">
           <div className="h-14 w-14 rounded-full bg-black/60 backdrop-blur-md border border-white/25 flex items-center justify-center text-white shadow-xl">
             <Play className="h-6 w-6 fill-white ml-0.5" />
           </div>
         </div>
       )}
-      <button
-        onClick={toggleMute}
-        className="absolute bottom-2 right-2 p-1.5 bg-black/50 rounded-full text-white z-10 backdrop-blur-sm transition-opacity"
-      >
-        {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-      </button>
+      {seek.isSeekingLoading && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/25 pointer-events-none">
+          <div className="px-3 py-1.5 rounded-full bg-black/70 backdrop-blur-md border border-white/15 flex items-center gap-2 text-white text-xs font-bold">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>Loading...</span>
+          </div>
+        </div>
+      )}
       {isReel && (
         <Link
           href="/reels"
@@ -300,6 +296,21 @@ function FeedVideo({ videoUrl, postId, isShared, isReel, preferHd }: { videoUrl:
           Watch Reel
         </Link>
       )}
+      <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pb-2.5 pt-6 bg-gradient-to-t from-black/80 via-black/35 to-transparent">
+        <VideoSeekBar
+          seek={seek}
+          rightSlot={
+            <button
+              type="button"
+              onClick={toggleMute}
+              className="p-1.5 bg-black/50 rounded-full text-white backdrop-blur-sm transition-opacity flex-shrink-0"
+              aria-label={isMuted ? "Unmute video" : "Mute video"}
+            >
+              {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+            </button>
+          }
+        />
+      </div>
     </div>
   );
 }

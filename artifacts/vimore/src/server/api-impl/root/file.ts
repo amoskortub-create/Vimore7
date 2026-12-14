@@ -13,9 +13,10 @@ import {
 
 const ALLOWED_BUCKETS = new Set<string>(Object.values(BUCKET));
 
-export async function GET(
+async function handleFileRequest(
   req: NextRequest,
-  ctx: { params: Promise<{ bucket: string; fileId: string }> }
+  ctx: { params: Promise<{ bucket: string; fileId: string }> },
+  isHead = false
 ) {
   const { bucket, fileId } = await ctx.params;
 
@@ -70,6 +71,7 @@ export async function GET(
 
   const sp = new URLSearchParams(req.nextUrl.searchParams.toString());
   sp.delete('media_type');
+  sp.delete('download');
   const hasPreview =
     sp.has('width') || sp.has('height') || sp.has('quality') || sp.has('output');
   const endpointKind = hasPreview ? 'preview' : 'view';
@@ -83,16 +85,20 @@ export async function GET(
     const upstreamHeaders: Record<string, string> = {
       'X-Appwrite-Project': APPWRITE_PROJECT_ID,
       'X-Appwrite-Key': apiKey,
+      'Accept-Encoding': 'identity',
     };
     const range = req.headers.get('range');
     if (range) upstreamHeaders['Range'] = range;
+    const ifRange = req.headers.get('if-range');
+    if (ifRange) upstreamHeaders['If-Range'] = ifRange;
 
     const upstream = await fetch(upstreamUrl, {
+      method: isHead ? 'HEAD' : 'GET',
       headers: upstreamHeaders,
       cache: isPrivateReceiptBucket || range || !hasPreview ? 'no-store' : 'force-cache',
     });
 
-    if (!upstream.ok) {
+    if (!upstream.ok && upstream.status !== 206 && upstream.status !== 416) {
       return NextResponse.json(
         { error: 'File unavailable' },
         { status: upstream.status }
@@ -111,10 +117,17 @@ export async function GET(
     if (contentLength) headers.set('Content-Length', contentLength);
     const contentRange = upstream.headers.get('content-range');
     if (contentRange) headers.set('Content-Range', contentRange);
-    const acceptRanges = upstream.headers.get('accept-ranges');
-    if (acceptRanges) headers.set('Accept-Ranges', acceptRanges);
+    headers.set('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+    const etag = upstream.headers.get('etag');
+    if (etag) headers.set('ETag', etag);
+    const lastModified = upstream.headers.get('last-modified');
+    if (lastModified) headers.set('Last-Modified', lastModified);
 
-    return new NextResponse(upstream.body, {
+    if (upstream.status === 416) {
+      return new NextResponse(null, { status: 416, headers });
+    }
+
+    return new NextResponse(isHead ? null : upstream.body, {
       status: upstream.status,
       headers,
     });
@@ -124,4 +137,18 @@ export async function GET(
       { status: 502 }
     );
   }
+}
+
+export async function GET(
+  req: NextRequest,
+  ctx: { params: Promise<{ bucket: string; fileId: string }> }
+) {
+  return handleFileRequest(req, ctx, false);
+}
+
+export async function HEAD(
+  req: NextRequest,
+  ctx: { params: Promise<{ bucket: string; fileId: string }> }
+) {
+  return handleFileRequest(req, ctx, true);
 }

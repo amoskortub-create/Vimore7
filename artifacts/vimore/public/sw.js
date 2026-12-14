@@ -8,7 +8,7 @@
  * - Push notifications and badge control unchanged
  */
 
-const SW_VERSION = 'v1797016136591';
+const SW_VERSION = 'v1797016136592';
 const APP_SHELL_CACHE = `vimore-shell-${SW_VERSION}`;
 const PAGE_CACHE      = `vimore-pages-${SW_VERSION}`;
 const MEDIA_CACHE     = `vimore-media-${SW_VERSION}`;
@@ -320,10 +320,11 @@ self.addEventListener('fetch', event => {
 
         const chunkKey = `${request.url}__range=${encodeURIComponent(rangeHeader)}`;
         const cachedChunk = await mediaCache.match(chunkKey);
-        if (cachedChunk && !isExpired(cachedChunk, MAX_MEDIA_AGE_MS) && cachedChunk.headers.get('x-sw-range-status') === '206') {
+        const cachedContentRange = cachedChunk?.headers.get('x-sw-content-range') || '';
+        if (cachedChunk && !isExpired(cachedChunk, MAX_MEDIA_AGE_MS) && cachedChunk.headers.get('x-sw-range-status') === '206' && cachedContentRange) {
           const chunkHeaders = {
             'Content-Type': cachedChunk.headers.get('Content-Type') || (isVideo ? 'video/mp4' : 'application/octet-stream'),
-            'Content-Range': cachedChunk.headers.get('x-sw-content-range') || '',
+            'Content-Range': cachedContentRange,
             'Accept-Ranges': 'bytes',
           };
           const cl = cachedChunk.headers.get('Content-Length');
@@ -336,13 +337,14 @@ self.addEventListener('fetch', event => {
         }
 
         try {
-          const response = await fetch(request, { cache: 'default' });
+          const response = await fetch(request);
           const contentLen = Number(response.headers.get('Content-Length') || '0');
-          if (response.status === 206 && contentLen > 0 && contentLen <= MAX_RANGE_CHUNK_BYTES) {
+          const respContentRange = response.headers.get('Content-Range') || '';
+          if (response.status === 206 && respContentRange && contentLen > 0 && contentLen <= MAX_RANGE_CHUNK_BYTES) {
             const storedHeaders = new Headers(response.headers);
             storedHeaders.set('sw-cached-at', String(Date.now()));
             storedHeaders.set('x-sw-range-status', '206');
-            storedHeaders.set('x-sw-content-range', response.headers.get('Content-Range') || '');
+            storedHeaders.set('x-sw-content-range', respContentRange);
             const wrapper = new Response(response.clone().body, { status: 200, headers: storedHeaders });
             mediaCache.put(chunkKey, wrapper).then(() => trimCache(mediaCache, MAX_MEDIA_CACHE_ENTRIES)).catch(() => {});
           } else if (response.ok && response.status === 200 && contentLen > 0 && contentLen <= MAX_RANGE_CHUNK_BYTES * 2) {

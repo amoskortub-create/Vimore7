@@ -13,15 +13,20 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Build;
+import android.text.InputType;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.widget.EditText;
 
 import androidx.core.app.ActivityCompat;
 
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
+import com.getcapacitor.BridgeWebViewClient;
 
 import java.util.ArrayList;
 
@@ -50,7 +55,10 @@ public class MainActivity extends BridgeActivity {
 
 	private void configureWebViewCachingAndPermissions() {
 		if (getBridge() == null || getBridge().getWebView() == null) return;
-		WebSettings settings = getBridge().getWebView().getSettings();
+		WebView webView = getBridge().getWebView();
+		webView.setFocusable(true);
+		webView.setFocusableInTouchMode(true);
+		WebSettings settings = webView.getSettings();
 		settings.setDomStorageEnabled(true);
 		settings.setDatabaseEnabled(true);
 		settings.setGeolocationEnabled(true);
@@ -58,8 +66,102 @@ public class MainActivity extends BridgeActivity {
 		settings.setAllowContentAccess(true);
 		settings.setMediaPlaybackRequiresUserGesture(false);
 		updateWebViewCacheMode();
-		getBridge().getWebView().addJavascriptInterface(new ViMoreNativeAudioBridge(), "ViMoreNativeAudio");
-		getBridge().getWebView().setWebChromeClient(new ViMoreWebChromeClient(getBridge()));
+		webView.addJavascriptInterface(new ViMoreNativeAudioBridge(), "ViMoreNativeAudio");
+		webView.setWebChromeClient(new ViMoreWebChromeClient(getBridge()));
+		getBridge().setWebViewClient(new ViMoreWebViewClient(getBridge()));
+	}
+
+	protected void configureNativeEditTextKeyboard(EditText editText, boolean isSensitive) {
+		if (editText == null) return;
+		if (isSensitive) {
+			editText.setInputType(
+				InputType.TYPE_CLASS_TEXT |
+				InputType.TYPE_TEXT_VARIATION_PASSWORD |
+				InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+			);
+		} else {
+			editText.setInputType(
+				InputType.TYPE_CLASS_TEXT |
+				InputType.TYPE_TEXT_FLAG_AUTO_CORRECT |
+				InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE |
+				InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+			);
+		}
+	}
+
+	private void injectKeyboardSuggestionsScript(WebView webView) {
+		if (webView == null) return;
+		String script = "(function(){"
+			+ "if(window.__vimoreKeyboardPatchInstalled)return;"
+			+ "window.__vimoreKeyboardPatchInstalled=true;"
+			+ "var SENSITIVE_RE=/•|password|contraseña|mot de passe|senha|كلمة المرور|密码|digit pin|\\botp\\b|verification code|security pin/i;"
+			+ "var NON_TEXT={file:1,checkbox:1,radio:1,range:1,date:1,time:1,'datetime-local':1,month:1,week:1,color:1,hidden:1,submit:1,button:1,reset:1,image:1};"
+			+ "function applyAttrs(el){"
+			+ "if(!el||el.nodeType!==1)return;"
+			+ "var tag=el.tagName;"
+			+ "if(tag==='TEXTAREA'){"
+			+ "el.setAttribute('autocorrect','on');"
+			+ "if(!el.getAttribute('autocomplete')||el.getAttribute('autocomplete')==='off')el.setAttribute('autocomplete','on');"
+			+ "if(!el.getAttribute('autocapitalize'))el.setAttribute('autocapitalize','sentences');"
+			+ "el.setAttribute('spellcheck','true');"
+			+ "el.spellcheck=true;"
+			+ "return;"
+			+ "}"
+			+ "if(tag==='INPUT'){"
+			+ "var t=(el.getAttribute('type')||'text').toLowerCase();"
+			+ "if(NON_TEXT[t])return;"
+			+ "var ac=(el.getAttribute('autocomplete')||'').toLowerCase();"
+			+ "var ph=el.getAttribute('placeholder')||'';"
+			+ "var im=(el.getAttribute('inputmode')||'').toLowerCase();"
+			+ "var ml=el.maxLength;"
+			+ "var isPinOrOtp=ac.indexOf('one-time-code')!==-1||(im==='numeric'&&ml>0&&ml<=8)||/digit pin|\\botp\\b|verification code|security pin/i.test(ph);"
+			+ "var isSensitive=isPinOrOtp||t==='password'||ac.indexOf('password')!==-1||ac==='off'||SENSITIVE_RE.test(ph);"
+			+ "if(isSensitive){"
+			+ "el.setAttribute('autocorrect','off');"
+			+ "el.setAttribute('autocapitalize','none');"
+			+ "el.setAttribute('spellcheck','false');"
+			+ "el.spellcheck=false;"
+			+ "if(!ac)el.setAttribute('autocomplete',isPinOrOtp?'one-time-code':'off');"
+			+ "return;"
+			+ "}"
+			+ "var isIdent=t==='email'||t==='url';"
+			+ "el.setAttribute('autocorrect',isIdent?'off':'on');"
+			+ "if(!ac||ac==='off')el.setAttribute('autocomplete','on');"
+			+ "el.setAttribute('autocapitalize',isIdent?'none':'sentences');"
+			+ "el.setAttribute('spellcheck',isIdent?'false':'true');"
+			+ "el.spellcheck=!isIdent;"
+			+ "}"
+			+ "}"
+			+ "document.addEventListener('focusin',function(e){applyAttrs(e.target);},true);"
+			+ "document.querySelectorAll('input,textarea').forEach(applyAttrs);"
+			+ "if(window.MutationObserver){"
+			+ "new MutationObserver(function(muts){"
+			+ "for(var i=0;i<muts.length;i++){"
+			+ "var nodes=muts[i].addedNodes;"
+			+ "for(var j=0;j<nodes.length;j++){"
+			+ "var n=nodes[j];"
+			+ "if(n&&n.nodeType===1){"
+			+ "applyAttrs(n);"
+			+ "if(n.querySelectorAll)n.querySelectorAll('input,textarea').forEach(applyAttrs);"
+			+ "}"
+			+ "}"
+			+ "}"
+			+ "}).observe(document.documentElement,{childList:true,subtree:true});"
+			+ "}"
+			+ "})();";
+		webView.post(() -> webView.evaluateJavascript(script, null));
+	}
+
+	private class ViMoreWebViewClient extends BridgeWebViewClient {
+		ViMoreWebViewClient(Bridge bridge) {
+			super(bridge);
+		}
+
+		@Override
+		public void onPageFinished(WebView view, String url) {
+			super.onPageFinished(view, url);
+			injectKeyboardSuggestionsScript(view);
+		}
 	}
 
 	private class ViMoreNativeAudioBridge {

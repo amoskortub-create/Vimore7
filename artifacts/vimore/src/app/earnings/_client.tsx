@@ -658,6 +658,11 @@ export default function EarningsPage() {
                     Subject
                   </label>
                   <input
+                    type="text"
+                    autoCorrect="on"
+                    autoComplete="on"
+                    autoCapitalize="sentences"
+                    spellCheck={true}
                     value={ticketSubject}
                     onChange={(e) => setTicketSubject(e.target.value)}
                     placeholder="Describe your issue..."
@@ -692,6 +697,10 @@ export default function EarningsPage() {
                     Message
                   </label>
                   <textarea
+                    autoCorrect="on"
+                    autoComplete="on"
+                    autoCapitalize="sentences"
+                    spellCheck={true}
                     value={ticketMessage}
                     onChange={(e) => setTicketMessage(e.target.value)}
                     placeholder="Provide details..."

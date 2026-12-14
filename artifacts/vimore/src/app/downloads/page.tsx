@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 const apps = [
   {
     name: "ViMore",
-    version: "1.0.4",
+    version: "2.1.0",
     platform: "Android",
     size: "14.1 MB",
     description: "Social feeds, live streaming, marketplace, reels, and messaging in one data-light community app.",

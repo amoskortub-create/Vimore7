@@ -13,13 +13,14 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { NetworkAdType } from "@/lib/ads-network-shared";
+import { isAdMediaVideo, type NetworkAdType } from "@/lib/ads-network-shared";
 
 interface LivePhonePreviewProps {
   selectedTypes: NetworkAdType[];
   title: string;
   description: string;
   imageUrl: string | null;
+  mediaType?: "image" | "video";
   buttonText: string;
   targetApps: string[];
   showAfterSec: number;
@@ -30,10 +31,12 @@ export function NetworkAdLivePhonePreview({
   title,
   description,
   imageUrl,
+  mediaType,
   buttonText,
   targetApps,
   showAfterSec,
 }: LivePhonePreviewProps) {
+  const isVideoCreative = isAdMediaVideo(imageUrl, mediaType);
   const hasPush =
     selectedTypes.includes("push_vimore") || selectedTypes.includes("push_api");
   const hasPopup = selectedTypes.includes("popup_api");
@@ -141,11 +144,22 @@ export function NetworkAdLivePhonePreview({
           {effectiveMode === "push" && (
             <div className="absolute top-2.5 left-2.5 right-2.5 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border border-primary/25 shadow-xl rounded-2xl p-2.5 flex items-center gap-2.5">
               {imageUrl ? (
-                <img
-                  src={imageUrl}
-                  alt="Ad preview"
-                  className="h-10 w-10 rounded-xl object-cover shrink-0 border border-primary/10"
-                />
+                isVideoCreative ? (
+                  <video
+                    src={imageUrl}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    className="h-10 w-10 rounded-xl object-cover shrink-0 border border-primary/10 bg-black"
+                  />
+                ) : (
+                  <img
+                    src={imageUrl}
+                    alt="Ad preview"
+                    className="h-10 w-10 rounded-xl object-cover shrink-0 border border-primary/10"
+                  />
+                )
               ) : (
                 <div className="h-10 w-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
                   <Megaphone className="h-4 w-4" />
@@ -189,14 +203,25 @@ export function NetworkAdLivePhonePreview({
               <div className="space-y-3 my-auto">
                 <div className="w-full aspect-square max-h-48 rounded-2xl overflow-hidden bg-zinc-800 border border-white/10 flex items-center justify-center">
                   {imageUrl ? (
-                    <img
-                      src={imageUrl}
-                      alt="Pop-up preview"
-                      className="w-full h-full object-cover"
-                    />
+                    isVideoCreative ? (
+                      <video
+                        src={imageUrl}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <img
+                        src={imageUrl}
+                        alt="Pop-up preview"
+                        className="w-full h-full object-cover"
+                      />
+                    )
                   ) : (
                     <span className="text-[10px] font-bold text-white/60 px-4 text-center">
-                      Upload 1080x1080 or 1080x1920 image for Fullscreen Pop-up
+                      Upload image or video (max 45s) for Fullscreen Pop-up
                     </span>
                   )}
                 </div>

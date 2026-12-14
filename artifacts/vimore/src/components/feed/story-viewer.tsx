@@ -628,6 +628,10 @@ export function StoryViewer() {
                     <div className="flex-1 h-12 bg-white/10 backdrop-blur-md rounded-full border border-white/20 px-5 flex items-center text-white/60 text-sm transition-colors group">
                       <input 
                         type="text"
+                        autoCorrect="on"
+                        autoComplete="on"
+                        autoCapitalize="sentences"
+                        spellCheck={true}
                         value={replyText}
                         onChange={(e) => setReplyText(e.target.value)}
                         placeholder={`Reply to ${activeStory.user.name}...`}

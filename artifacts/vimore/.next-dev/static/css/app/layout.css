@@ -1105,6 +1105,9 @@ video {
 .z-\[60\] {
   z-index: 60;
 }
+.z-\[650\] {
+  z-index: 650;
+}
 .z-\[700\] {
   z-index: 700;
 }
@@ -1646,6 +1649,9 @@ video {
 .h-\[76px\] {
   height: 76px;
 }
+.h-\[76vh\] {
+  height: 76vh;
+}
 .h-\[80vh\] {
   height: 80vh;
 }
@@ -1705,6 +1711,9 @@ video {
 }
 .max-h-96 {
   max-height: 24rem;
+}
+.max-h-\[260px\] {
+  max-height: 260px;
 }
 .max-h-\[52dvh\] {
   max-height: 52dvh;
@@ -2776,6 +2785,10 @@ video {
   border-top-left-radius: 1.75rem;
   border-top-right-radius: 1.75rem;
 }
+.rounded-t-\[2\.25rem\] {
+  border-top-left-radius: 2.25rem;
+  border-top-right-radius: 2.25rem;
+}
 .rounded-t-\[2\.5rem\] {
   border-top-left-radius: 2.5rem;
   border-top-right-radius: 2.5rem;
@@ -3163,6 +3176,9 @@ video {
 }
 .border-muted-foreground\/30 {
   border-color: hsl(var(--muted-foreground) / 0.3);
+}
+.border-muted-foreground\/40 {
+  border-color: hsl(var(--muted-foreground) / 0.4);
 }
 .border-orange-200\/60 {
   border-color: rgb(254 215 170 / 0.6);
@@ -5275,6 +5291,9 @@ video {
 .fill-yellow-500 {
   fill: #eab308;
 }
+.stroke-\[3\] {
+  stroke-width: 3;
+}
 .object-contain {
   object-fit: contain;
 }
@@ -5574,9 +5593,6 @@ video {
 }
 .pl-5 {
   padding-left: 1.25rem;
-}
-.pl-6 {
-  padding-left: 1.5rem;
 }
 .pl-8 {
   padding-left: 2rem;
@@ -9076,6 +9092,9 @@ video {
   --tw-bg-opacity: 1;
   background-color: rgb(8 8 8 / var(--tw-bg-opacity, 1));
 }
+.dark\:bg-\[\#080808\]\/95:is(.dark *) {
+  background-color: rgb(8 8 8 / 0.95);
+}
 .dark\:bg-\[\#08080A\]:is(.dark *) {
   --tw-bg-opacity: 1;
   background-color: rgb(8 8 10 / var(--tw-bg-opacity, 1));
@@ -9748,6 +9767,10 @@ video {
 
   .sm\:h-9 {
     height: 2.25rem;
+  }
+
+  .sm\:h-\[70vh\] {
+    height: 70vh;
   }
 
   .sm\:h-\[75vh\] {

@@ -556,6 +556,10 @@ export default function IntelligentPage() {
                 value={input}
                 onChange={handleTextareaChange}
                 onKeyDown={handleKeyDown}
+                autoCorrect="on"
+                autoComplete="on"
+                autoCapitalize="sentences"
+                spellCheck={true}
                 placeholder={`Ask me anything about ViMore…`}
                 rows={1}
                 className="flex-1 bg-transparent resize-none outline-none text-sm text-foreground placeholder:text-muted-foreground/60 max-h-36 leading-relaxed"

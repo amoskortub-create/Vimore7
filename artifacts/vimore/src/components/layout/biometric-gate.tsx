@@ -285,6 +285,10 @@ export function BiometricGate({ children, title }: BiometricGateProps) {
                   value={credentialInput}
                   onChange={(e) => setCredentialInput(e.target.value)}
                   placeholder={unlockMode === "pin" ? "Enter 4–8 digit PIN" : "Enter account password"}
+                  autoComplete={unlockMode === "pin" ? "one-time-code" : "current-password"}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   className="h-14 rounded-2xl bg-white/10 border-white/15 text-white placeholder:text-white/40 pr-12 text-center font-bold tracking-widest"
                   autoFocus
                 />

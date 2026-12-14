@@ -23,24 +23,24 @@ import { authFetch } from "@/lib/auth-fetch";
 import { CREDIT_PRICES } from "@/lib/credit-pricing";
 import {
   AD_PLACEMENTS,
-  AD_PLACEMENT_META,
-  type AdPlacement,
   formatPlacementLabels,
   serializePlacements,
 } from "@/lib/ad-placement";
 import {
   AD_BUTTON_TEXT_OPTIONS,
   AD_TYPE_META,
+  ADS_BUNDLE_CREDITS_PER_DAY,
   DELAY_SECONDS_OPTIONS,
   FREQUENCY_OPTIONS,
+  IN_APP_PUSH_CREDITS_PER_DAY,
   NETWORK_AD_MAX_DAYS,
   NETWORK_AD_MIN_DAYS,
-  NETWORK_AD_TYPES,
   OTHER_APP_TARGETS,
   WHEN_TO_SHOW_OPTIONS,
+  calculateBundleAndPushDailyCost,
   formatCreditsUsd,
+  isAdMediaVideo,
   type AdDestinationType,
-  type AdTypeChoice,
   type FrequencyOption,
   type NetworkAdType,
   type WhenToShowOption,
@@ -50,49 +50,75 @@ import {
   NetworkAdLivePhonePreview,
 } from "@/components/ad/ads-network-builder";
 
-const FEED_CREDITS_PER_DAY = CREDIT_PRICES.adPerDay;
-const FEED_MIN_DAYS = 5;
 const MAX_VIDEO_SECONDS = 45;
+const DEFAULT_CAMPAIGN_DAYS = 5;
 
 type ContactType = "url" | "whatsapp" | "call";
 type Tab = "create" | "campaigns" | "analytics" | "api";
 
-const ALL_AD_TYPE_CHOICES: {
-  id: AdTypeChoice;
-  rate: number;
-  title: string;
-  subtitle: string;
-  icon: typeof Video;
-}[] = [
-  {
-    id: "feed",
-    rate: CREDIT_PRICES.adPerDay,
-    title: "Feed Ad (75 Credits/day)",
-    subtitle: "Video ad across Home Feed, Reels, Stories & Downloads",
-    icon: Video,
-  },
-  {
-    id: "push_vimore",
-    rate: CREDIT_PRICES.pushVimorePerDay,
-    title: "In-App Push Ad - ViMore (50 Credits/day)",
-    subtitle: "Slides down smoothly inside ViMore (30-min smart cadence)",
-    icon: Bell,
-  },
-  {
-    id: "popup_api",
-    rate: CREDIT_PRICES.popupApiPerDay,
-    title: "Fullscreen Pop-up Ad - Other Apps via API (50 Credits/day)",
-    subtitle: "Served via API to partner apps only (never shows in ViMore)",
-    icon: Maximize2,
-  },
-  {
-    id: "push_api",
-    rate: CREDIT_PRICES.pushApiPerDay,
-    title: "In-App Push Ad - Other Apps via API (50 Credits/day)",
-    subtitle: "Push banner served via API to AudioWave, TicketLIB, MTL RTC, Hevulex",
-    icon: Globe,
-  },
-];
+async function extractVideoPosterFile(videoFile: File): Promise<File | null> {
+  if (typeof window === "undefined") return null;
+  const objUrl = URL.createObjectURL(videoFile);
+  try {
+    const vid = document.createElement("video");
+    vid.muted = true;
+    vid.playsInline = true;
+    vid.preload = "auto";
+    vid.src = objUrl;
+
+    const loaded = await new Promise<boolean>((resolve) => {
+      const done = (ok: boolean) => {
+        vid.onloadeddata = null;
+        vid.onerror = null;
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => done(false), 4000);
+      vid.onloadeddata = () => done(true);
+      vid.onerror = () => done(false);
+    });
+    if (!loaded || !vid.videoWidth || !vid.videoHeight) return null;
+
+    const targetTime =
+      Number.isFinite(vid.duration) && vid.duration > 0.6 ? 0.5 : 0;
+    if (targetTime > 0) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          vid.onseeked = null;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(done, 1500);
+        vid.onseeked = done;
+        try {
+          vid.currentTime = targetTime;
+        } catch {
+          done();
+        }
+      });
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = vid.videoWidth;
+    canvas.height = vid.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/jpeg", 0.86)
+    );
+    if (!blob) return null;
+    return new File([blob], "ad-poster.jpg", {
+      type: "image/jpeg",
+      lastModified: Date.now(),
+    });
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(objUrl);
+  }
+}
 
 export default function AdvertisePage() {
   const { currentUser, triggerHaptic, refreshCampaigns } = usePosts();
@@ -105,14 +131,20 @@ export default function AdvertisePage() {
 
   const [activeTab, setActiveTab] = useState<Tab>("create");
 
-  // Multi-select Ad Types (default to feed so existing flow works right away, or user picks any combination)
-  const [selectedAdTypes, setSelectedAdTypes] = useState<AdTypeChoice[]>(["push_vimore"]);
+  // 2 Options Only:
+  // Option 1: ADS BUNDLE (Feed + Reel + Story + Download + Pop-up API) — 75 C/day (Default ON)
+  // Option 2: IN-APP PUSH (ViMore + Other Apps) — 50 C/day (Default OFF)
+  const [isBundleSelected, setIsBundleSelected] = useState<boolean>(true);
+  const [isPushSelected, setIsPushSelected] = useState<boolean>(false);
+  const [days, setDays] = useState<number>(DEFAULT_CAMPAIGN_DAYS);
 
-  // Push / Pop-up Network Ad Fields
+  // In-App Push + Partner App Fields
   const [netTitle, setNetTitle] = useState("");
   const [netDescription, setNetDescription] = useState("");
   const [netImageFile, setNetImageFile] = useState<File | null>(null);
   const [netImagePreviewUrl, setNetImagePreviewUrl] = useState<string | null>(null);
+  const [netMediaType, setNetMediaType] = useState<"image" | "video">("image");
+  const [netMediaDuration, setNetMediaDuration] = useState(0);
   const [netDestType, setNetDestType] = useState<AdDestinationType>("whatsapp");
   const [netDestValue, setNetDestValue] = useState("");
   const [netButtonText, setNetButtonText] = useState<string>("Shop Now");
@@ -123,18 +155,16 @@ export default function AdvertisePage() {
   const [netFrequency, setNetFrequency] = useState<FrequencyOption>("once_per_day");
   const [netFrequencyValue, setNetFrequencyValue] = useState("");
   const [netShowAfterSec, setNetShowAfterSec] = useState<number>(0);
-  const [netDays, setNetDays] = useState<number>(5);
 
-  // Existing Feed Ad Fields (preserved intact)
+  // Ads Bundle (Feed + Reel + Story + Download + Pop-up API) Media Fields
   const [businessName, setBusinessName] = useState("");
   const [details, setDetails] = useState("");
   const [contactType, setContactType] = useState<ContactType>("url");
   const [contactValue, setContactValue] = useState("");
   const [actionLabel, setActionLabel] = useState("");
-  const [placements, setPlacements] = useState<AdPlacement[]>([...AD_PLACEMENTS]);
-  const [feedDays, setFeedDays] = useState(FEED_MIN_DAYS);
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  const [bundleMediaType, setBundleMediaType] = useState<"image" | "video">("video");
   const [videoDuration, setVideoDuration] = useState(0);
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
 
@@ -153,34 +183,31 @@ export default function AdvertisePage() {
   const [isLoadingAds, setIsLoadingAds] = useState(true);
   const [managingId, setManagingId] = useState<string | null>(null);
 
-  const selectedNetworkTypes = selectedAdTypes.filter((t): t is NetworkAdType =>
-    (NETWORK_AD_TYPES as readonly string[]).includes(t)
-  );
-  const hasFeedSelected = selectedAdTypes.includes("feed");
-  const hasNetworkSelected = selectedNetworkTypes.length > 0;
-  const hasOtherAppNetworkSelected =
-    selectedNetworkTypes.includes("popup_api") || selectedNetworkTypes.includes("push_api");
-  const isPopupRequiredImage = selectedNetworkTypes.includes("popup_api");
+  const hasAnySelected = isBundleSelected || isPushSelected;
+  const dailyRate = calculateBundleAndPushDailyCost(isBundleSelected, isPushSelected);
+  const bundleTotalCost = isBundleSelected ? ADS_BUNDLE_CREDITS_PER_DAY * days : 0;
+  const pushTotalCost = isPushSelected ? IN_APP_PUSH_CREDITS_PER_DAY * days : 0;
+  const combinedTotalCost = dailyRate * days;
 
-  const networkTotalCost = selectedNetworkTypes.length * 50 * netDays;
-  const feedTotalCost = hasFeedSelected ? feedDays * FEED_CREDITS_PER_DAY : 0;
-  const combinedTotalCost = networkTotalCost + feedTotalCost;
+  const selectedNetworkTypes: NetworkAdType[] = [
+    ...(isPushSelected ? (["push_vimore", "push_api"] as NetworkAdType[]) : []),
+  ];
 
-  const netExpiresAt = addDays(new Date(), netDays);
-  const feedExpiresAt = addDays(new Date(), feedDays);
+  const expiresAt = addDays(new Date(), days);
   const displayBalance = verifiedBalance ?? currentUser?.creditBalance ?? currentUser?.diamondBalance ?? 0;
 
-  const toggleAdType = (type: AdTypeChoice) => {
+  const toggleBundleOption = () => {
     triggerHaptic(10);
     setError(null);
     setIsInsufficient(false);
-    setSelectedAdTypes((prev) => {
-      if (prev.includes(type)) {
-        if (prev.length === 1) return prev;
-        return prev.filter((t) => t !== type);
-      }
-      return [...prev, type];
-    });
+    setIsBundleSelected((prev) => !prev);
+  };
+
+  const togglePushOption = () => {
+    triggerHaptic(10);
+    setError(null);
+    setIsInsufficient(false);
+    setIsPushSelected((prev) => !prev);
   };
 
   const toggleTargetApp = (appName: string) => {
@@ -206,23 +233,6 @@ export default function AdvertisePage() {
       return withoutAll.includes(clean) ? withoutAll : [...withoutAll, clean];
     });
     setCustomAppInput("");
-  };
-
-  const togglePlacement = (id: AdPlacement) => {
-    triggerHaptic(10);
-    setPlacements((prev) => {
-      if (prev.includes(id)) {
-        if (prev.length === 1) return prev;
-        return prev.filter((p) => p !== id);
-      }
-      return [...prev, id];
-    });
-  };
-
-  const allPlacementsSelected = placements.length === AD_PLACEMENTS.length;
-  const toggleAllPlacements = () => {
-    triggerHaptic(12);
-    setPlacements((prev) => (prev.length === AD_PLACEMENTS.length ? ["feed"] : [...AD_PLACEMENTS]));
   };
 
   const loadMyAds = useCallback(async () => {
@@ -259,15 +269,44 @@ export default function AdvertisePage() {
   const handleNetImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setError("Please select an image file (PNG, JPG, or WebP).");
+    if (file.type.startsWith("image/")) {
+      if (netImagePreviewUrl) URL.revokeObjectURL(netImagePreviewUrl);
+      setNetImageFile(file);
+      setNetImagePreviewUrl(URL.createObjectURL(file));
+      setNetMediaType("image");
+      setNetMediaDuration(0);
+      setError(null);
+      setIsInsufficient(false);
+      e.target.value = "";
       return;
     }
-    if (netImagePreviewUrl) URL.revokeObjectURL(netImagePreviewUrl);
-    setNetImageFile(file);
-    setNetImagePreviewUrl(URL.createObjectURL(file));
-    setError(null);
-    setIsInsufficient(false);
+    if (file.type.startsWith("video/")) {
+      const url = URL.createObjectURL(file);
+      const vid = document.createElement("video");
+      vid.preload = "metadata";
+      vid.onloadedmetadata = () => {
+        if (vid.duration > MAX_VIDEO_SECONDS) {
+          setError(`Push ad video must be ${MAX_VIDEO_SECONDS} seconds or less. Yours is ${Math.round(vid.duration)}s.`);
+          URL.revokeObjectURL(url);
+          return;
+        }
+        if (netImagePreviewUrl) URL.revokeObjectURL(netImagePreviewUrl);
+        setNetImageFile(file);
+        setNetImagePreviewUrl(url);
+        setNetMediaType("video");
+        setNetMediaDuration(Math.round(vid.duration));
+        setError(null);
+        setIsInsufficient(false);
+      };
+      vid.onerror = () => {
+        setError("Could not read video file.");
+        URL.revokeObjectURL(url);
+      };
+      vid.src = url;
+      e.target.value = "";
+      return;
+    }
+    setError("Please select an image or video (max 45s).");
     e.target.value = "";
   };
 
@@ -275,13 +314,28 @@ export default function AdvertisePage() {
     if (netImagePreviewUrl) URL.revokeObjectURL(netImagePreviewUrl);
     setNetImageFile(null);
     setNetImagePreviewUrl(null);
+    setNetMediaType("image");
+    setNetMediaDuration(0);
   };
 
   const handleVideoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.type.startsWith("image/")) {
+      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+      setVideoFile(file);
+      setVideoPreviewUrl(URL.createObjectURL(file));
+      setBundleMediaType("image");
+      setVideoDuration(0);
+      setIsVideoPlaying(false);
+      setError(null);
+      setIsInsufficient(false);
+      e.target.value = "";
+      return;
+    }
     if (!file.type.startsWith("video/")) {
-      setError("Please upload a video file.");
+      setError("Please upload an image or a video (max 45 seconds).");
+      e.target.value = "";
       return;
     }
     const url = URL.createObjectURL(file);
@@ -291,12 +345,14 @@ export default function AdvertisePage() {
       if (vid.duration > MAX_VIDEO_SECONDS) {
         setError(`Video must be ${MAX_VIDEO_SECONDS} seconds or less. Yours is ${Math.round(vid.duration)}s.`);
         URL.revokeObjectURL(url);
-        e.target.value = "";
         return;
       }
+      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
       setVideoDuration(Math.round(vid.duration));
+      setBundleMediaType("video");
       setVideoFile(file);
       setVideoPreviewUrl(url);
+      setIsVideoPlaying(false);
       setError(null);
       setIsInsufficient(false);
     };
@@ -312,6 +368,7 @@ export default function AdvertisePage() {
     if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
     setVideoFile(null);
     setVideoPreviewUrl(null);
+    setBundleMediaType("video");
     setVideoDuration(0);
     setIsVideoPlaying(false);
   };
@@ -345,7 +402,35 @@ export default function AdvertisePage() {
       return;
     }
 
-    if (hasNetworkSelected) {
+    if (!hasAnySelected) {
+      setError("Select at least 1");
+      return;
+    }
+
+    if (isBundleSelected) {
+      if (!businessName.trim()) {
+        setError("Business name is required for Ads Bundle.");
+        return;
+      }
+      if (!details.trim()) {
+        setError("Ad description is required for Ads Bundle.");
+        return;
+      }
+      if (!contactValue.trim()) {
+        setError("Contact URL or number is required for Ads Bundle.");
+        return;
+      }
+      if (!actionLabel.trim()) {
+        setError("Action button label is required for Ads Bundle.");
+        return;
+      }
+      if (!videoFile) {
+        setError("Please upload an image or video (max 45 seconds) for Ads Bundle.");
+        return;
+      }
+    }
+
+    if (isPushSelected) {
       if (!netTitle.trim()) {
         setError("Ad Title is required (max 60 characters).");
         return;
@@ -354,39 +439,8 @@ export default function AdvertisePage() {
         setError("Ad Description is required (max 140 characters).");
         return;
       }
-      if (isPopupRequiredImage && !netImageFile) {
-        setError("Please upload an image (1080x1080 or 1080x1920) for Fullscreen Pop-up Ads.");
-        return;
-      }
       if (!netDestValue.trim()) {
         setError("Please enter a destination (WhatsApp number, URL, ViMore Post, or Profile).");
-        return;
-      }
-    }
-
-    if (hasFeedSelected) {
-      if (!businessName.trim()) {
-        setError("Business name is required for Feed Ad.");
-        return;
-      }
-      if (!details.trim()) {
-        setError("Feed Ad description is required.");
-        return;
-      }
-      if (!contactValue.trim()) {
-        setError("Feed Ad contact URL or number is required.");
-        return;
-      }
-      if (!actionLabel.trim()) {
-        setError("Feed Ad action button label is required.");
-        return;
-      }
-      if (!videoFile) {
-        setError("Please upload a video (max 45 seconds) for Feed Ad.");
-        return;
-      }
-      if (feedDays < FEED_MIN_DAYS) {
-        setError(`Minimum Feed Ad duration is ${FEED_MIN_DAYS} days.`);
         return;
       }
     }
@@ -404,6 +458,7 @@ export default function AdvertisePage() {
 
     let uploadedImageId: string | null = null;
     let uploadedVideoId: string | null = null;
+    let uploadedPosterId: string | null = null;
 
     try {
       const { uploadLargeViaClient } = await import("@/lib/upload");
@@ -411,46 +466,71 @@ export default function AdvertisePage() {
       setUploadProgress(12);
 
       let uploadedImageUrl = "";
-      if (hasNetworkSelected && netImageFile) {
+      if (isPushSelected && netImageFile) {
         uploadedImageId = await uploadLargeViaClient(netImageFile, BUCKET.POST_MEDIA, undefined, {
-          onProgress: (pct) => setUploadProgress(Math.min(45, 10 + Math.round(pct * 35))),
+          onProgress: (pct) => setUploadProgress(Math.min(40, 10 + Math.round(pct * 30))),
         });
         uploadedImageUrl = getFileUrl(BUCKET.POST_MEDIA, uploadedImageId);
       }
 
       let uploadedVideoUrl = "";
-      if (hasFeedSelected && videoFile) {
+      let popupImageUrl = "";
+      if (isBundleSelected && videoFile) {
         uploadedVideoId = await uploadLargeViaClient(videoFile, BUCKET.POST_MEDIA, undefined, {
-          onProgress: (pct) => setUploadProgress(Math.min(75, 45 + Math.round(pct * 30))),
+          onProgress: (pct) => setUploadProgress(Math.min(70, 40 + Math.round(pct * 30))),
         });
         uploadedVideoUrl = getFileUrl(BUCKET.POST_MEDIA, uploadedVideoId);
+
+        // Extract poster image from uploaded video so bundled Pop-up API ad renders crisply in partner apps
+        if (bundleMediaType === "video") {
+          const posterFile = await extractVideoPosterFile(videoFile);
+          if (posterFile) {
+            uploadedPosterId = await uploadLargeViaClient(posterFile, BUCKET.POST_MEDIA, undefined, {
+              onProgress: (pct) => setUploadProgress(Math.min(80, 70 + Math.round(pct * 10))),
+            });
+            popupImageUrl = getFileUrl(BUCKET.POST_MEDIA, uploadedPosterId);
+          } else if (uploadedImageUrl) {
+            popupImageUrl = uploadedImageUrl;
+          }
+        } else {
+          popupImageUrl = uploadedVideoUrl;
+        }
       }
 
-      setUploadProgress(80);
+      setUploadProgress(82);
       setUploadStep("verifying");
 
       const launchedLabels: string[] = [];
 
-      if (hasNetworkSelected) {
-        const res = await authFetch("/api/ads/create", {
+      if (isBundleSelected && uploadedVideoUrl && uploadedVideoId) {
+        setUploadStep("creating");
+        setUploadProgress(88);
+
+        const res = await authFetch("/api/advertise/submit", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            adTypes: selectedNetworkTypes,
-            title: netTitle.trim(),
-            description: netDescription.trim(),
-            imageUrl: uploadedImageUrl,
-            imageId: uploadedImageId || "",
-            destinationType: netDestType,
-            destinationValue: netDestValue.trim(),
-            buttonText: netButtonText.trim() || "Learn More",
-            targetApps: hasOtherAppNetworkSelected ? netTargetApps : ["ViMore"],
+            userId: currentUser.$id,
+            businessName: businessName.trim(),
+            details: details.trim(),
+            actionUrl: buildFeedActionUrl(),
+            actionLabel: actionLabel.trim(),
+            placements: AD_PLACEMENTS,
+            placement: serializePlacements(AD_PLACEMENTS),
+            days,
+            mediaType: bundleMediaType,
+            mediaUrl: uploadedVideoUrl,
+            mediaId: uploadedVideoId,
+            contactType,
+            popupImageUrl,
+            popupImageId: uploadedPosterId || (bundleMediaType === "image" ? uploadedVideoId : uploadedImageId) || "",
+            targetApps: netTargetApps,
             whenToShow: netWhenToShow,
             whenToShowValue: netWhenToShowValue.trim(),
             frequency: netFrequency,
             frequencyValue: netFrequencyValue.trim(),
             showAfterSec: netShowAfterSec,
-            days: netDays,
+            minBalanceRequired: combinedTotalCost,
           }),
         });
 
@@ -462,38 +542,42 @@ export default function AdvertisePage() {
             setError(data.message || "Insufficient Credits - Go to Credit Hub");
             if (uploadedImageId) await storage.deleteFile(BUCKET.POST_MEDIA, uploadedImageId).catch(() => {});
             if (uploadedVideoId) await storage.deleteFile(BUCKET.POST_MEDIA, uploadedVideoId).catch(() => {});
+            if (uploadedPosterId) await storage.deleteFile(BUCKET.POST_MEDIA, uploadedPosterId).catch(() => {});
             return;
           }
-          throw new Error(data.error || "Failed to launch Push/Pop-up campaign.");
+          throw new Error(data.error || "Ads Bundle submission failed.");
         }
 
         if (typeof data.newBalance === "number") {
           setVerifiedBalance(data.newBalance);
         }
-        launchedLabels.push(
-          selectedNetworkTypes.map((t) => AD_TYPE_META[t].shortLabel).join(", ")
-        );
+        launchedLabels.push("Ads Bundle (Feed, Reel, Story, Download & Pop-up API)");
       }
 
-      if (hasFeedSelected && uploadedVideoUrl && uploadedVideoId) {
-        setUploadStep("creating");
-        setUploadProgress(90);
-
-        const res = await authFetch("/api/advertise/submit", {
+      if (isPushSelected) {
+        setUploadProgress(94);
+        const res = await authFetch("/api/ads/create", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            userId: currentUser.$id,
-            businessName: businessName.trim(),
-            details: details.trim(),
-            actionUrl: buildFeedActionUrl(),
-            actionLabel: actionLabel.trim(),
-            placements,
-            placement: serializePlacements(placements),
-            days: feedDays,
-            mediaUrl: uploadedVideoUrl,
-            mediaId: uploadedVideoId,
-            contactType,
+            plan: "in_app_push",
+            adTypes: ["push_vimore", "push_api"],
+            title: netTitle.trim(),
+            description: netDescription.trim(),
+            mediaType: netMediaType,
+            imageUrl: uploadedImageUrl,
+            imageId: uploadedImageId || "",
+            destinationType: netDestType,
+            destinationValue: netDestValue.trim(),
+            buttonText: netButtonText.trim() || "Learn More",
+            targetApps: netTargetApps,
+            whenToShow: netWhenToShow,
+            whenToShowValue: netWhenToShowValue.trim(),
+            frequency: netFrequency,
+            frequencyValue: netFrequencyValue.trim(),
+            showAfterSec: netShowAfterSec,
+            days,
+            minBalanceRequired: pushTotalCost,
           }),
         });
 
@@ -503,38 +587,36 @@ export default function AdvertisePage() {
             setIsInsufficient(true);
             setVerifiedBalance(data.current ?? null);
             setError(data.message || "Insufficient Credits - Go to Credit Hub");
-            if (uploadedVideoId) await storage.deleteFile(BUCKET.POST_MEDIA, uploadedVideoId).catch(() => {});
+            if (uploadedImageId) await storage.deleteFile(BUCKET.POST_MEDIA, uploadedImageId).catch(() => {});
             return;
           }
-          throw new Error(data.error || "Feed Ad submission failed.");
+          throw new Error(data.error || "Failed to launch In-App Push campaign.");
         }
 
         if (typeof data.newBalance === "number") {
           setVerifiedBalance(data.newBalance);
         }
-        launchedLabels.push(`Feed Ad (${formatPlacementLabels(placements)})`);
+        launchedLabels.push("In-App Push (ViMore + Other Apps)");
       }
 
       setUploadProgress(100);
       triggerHaptic(30);
 
-      if (hasNetworkSelected) {
+      if (isPushSelected) {
         setNetTitle("");
         setNetDescription("");
         setNetDestValue("");
-        setNetDays(5);
         removeNetImage();
       }
-      if (hasFeedSelected) {
+      if (isBundleSelected) {
         setBusinessName("");
         setDetails("");
         setContactValue("");
         setActionLabel("");
-        setFeedDays(FEED_MIN_DAYS);
-        setPlacements([...AD_PLACEMENTS]);
         setContactType("url");
         removeVideo();
       }
+      setDays(DEFAULT_CAMPAIGN_DAYS);
 
       setSuccessMsg(`Campaign launched for ${launchedLabels.join(" + ")}!`);
       await Promise.all([loadMyAds(), refreshCampaigns()]);
@@ -546,6 +628,9 @@ export default function AdvertisePage() {
       }
       if (uploadedVideoId) {
         await storage.deleteFile(BUCKET.POST_MEDIA, uploadedVideoId).catch(() => {});
+      }
+      if (uploadedPosterId) {
+        await storage.deleteFile(BUCKET.POST_MEDIA, uploadedPosterId).catch(() => {});
       }
       setError(err?.message || "Failed to submit ad. Please try again.");
       triggerHaptic(50);
@@ -657,7 +742,7 @@ export default function AdvertisePage() {
               ViMore Ads Network
             </h1>
             <p className="text-[9px] text-muted-foreground font-black uppercase tracking-widest mt-0.5">
-              Feed Ads (75 C/d) · Push &amp; Partner Pop-up API (50 C/d) · 1 Credit = $0.01
+              Ads Bundle ({ADS_BUNDLE_CREDITS_PER_DAY} C/d) · In-App Push ({IN_APP_PUSH_CREDITS_PER_DAY} C/d) · 1 Credit = $0.01
             </p>
           </div>
           <Link
@@ -729,475 +814,108 @@ export default function AdvertisePage() {
               </div>
             )}
 
-            {/* ── AD TYPE MULTI-SELECT ── */}
+            {/* ── 2-OPTION PRICING SELECTOR ONLY ── */}
             <div className="bg-white dark:bg-card border border-primary/10 rounded-[2rem] p-5 sm:p-6 shadow-sm space-y-3">
               <div>
                 <h2 className="font-black italic uppercase tracking-tighter text-base">
-                  1. Choose Ad Format(s)
+                  1. Choose Ad Option(s)
                 </h2>
                 <p className="text-[10px] text-muted-foreground font-bold mt-0.5">
-                  Buy 1, multiple, or all ad formats together. Each type charges per day from your Credit balance.
+                  Pick Ads Bundle (75 C/day), In-App Push (50 C/day), or both together.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {ALL_AD_TYPE_CHOICES.map(({ id, title, subtitle, icon: Icon }) => {
-                  const selected = selectedAdTypes.includes(id);
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => toggleAdType(id)}
+              <div className="grid grid-cols-1 gap-3">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={isBundleSelected}
+                  onClick={toggleBundleOption}
+                  className={cn(
+                    "flex items-center gap-4 p-4 sm:p-5 rounded-2xl border-2 transition-all text-left active:scale-[0.99]",
+                    isBundleSelected
+                      ? "border-primary bg-primary/5"
+                      : "border-border bg-secondary/10 hover:border-primary/30"
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "h-6 w-6 rounded-lg border-2 flex items-center justify-center shrink-0 transition-colors",
+                      isBundleSelected
+                        ? "bg-primary border-primary text-white"
+                        : "border-muted-foreground/40 bg-background"
+                    )}
+                  >
+                    {isBundleSelected && <Check className="h-4 w-4 stroke-[3]" />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p
                       className={cn(
-                        "flex items-start gap-3 p-3.5 rounded-2xl border-2 transition-all text-left active:scale-[0.98]",
-                        selected
-                          ? "border-primary bg-primary/5"
-                          : "border-border bg-secondary/10 hover:border-primary/30"
+                        "text-xs sm:text-sm font-black tracking-tight",
+                        isBundleSelected ? "text-primary" : "text-foreground"
                       )}
                     >
-                      <Icon
-                        className={cn(
-                          "h-5 w-5 mt-0.5 shrink-0",
-                          selected ? "text-primary" : "text-muted-foreground"
-                        )}
-                      />
-                      <div className="flex-1 min-w-0">
-                        <p
-                          className={cn(
-                            "text-xs font-black tracking-tight",
-                            selected ? "text-primary" : "text-foreground"
-                          )}
-                        >
-                          {title}
-                        </p>
-                        <p className="text-[10px] text-muted-foreground font-semibold mt-0.5 leading-snug">
-                          {subtitle}
-                        </p>
-                      </div>
-                      <div
-                        className={cn(
-                          "h-5 w-5 rounded-md border-2 flex items-center justify-center shrink-0 mt-0.5 transition-colors",
-                          selected
-                            ? "bg-primary border-primary text-white"
-                            : "border-muted-foreground/30"
-                        )}
-                      >
-                        {selected && <Check className="h-3 w-3" />}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* ── PUSH & POP-UP BUILDER SECTION ── */}
-            {hasNetworkSelected && (
-              <div className="space-y-5">
-                <div className="bg-white dark:bg-card border border-primary/10 rounded-[2rem] overflow-hidden shadow-sm">
-                  <div className="bg-primary/5 border-b border-primary/10 px-6 py-4">
-                    <h2 className="font-black italic uppercase tracking-tighter text-base">
-                      Push &amp; Pop-up Ad Details
-                    </h2>
-                    <p className="text-[9px] text-muted-foreground font-black uppercase tracking-widest mt-0.5">
-                      50 Credits/day per format ({formatCreditsUsd(50)}/day) · {selectedNetworkTypes.length} format{selectedNetworkTypes.length > 1 ? "s" : ""} selected
+                      ADS BUNDLE - Feed + Reel + Story + Download + Pop-up API — 75 C / day
                     </p>
                   </div>
+                </button>
 
-                  <div className="p-5 sm:p-6 space-y-5">
-                    {/* Title */}
-                    <div className="space-y-1.5">
-                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                        Ad Title (Max 60 chars)
-                      </label>
-                      <Input
-                        placeholder="e.g. New Shop in Red Light - 50% Off!"
-                        value={netTitle}
-                        onChange={(e) => setNetTitle(e.target.value)}
-                        maxLength={60}
-                        className="h-12 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
-                      />
-                      <p className="text-[9px] text-muted-foreground font-bold text-right">
-                        {netTitle.length}/60
-                      </p>
-                    </div>
-
-                    {/* Description */}
-                    <div className="space-y-1.5">
-                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                        Ad Description (Max 140 chars)
-                      </label>
-                      <Textarea
-                        placeholder="Short, clear offer for customers..."
-                        value={netDescription}
-                        onChange={(e) => setNetDescription(e.target.value)}
-                        maxLength={140}
-                        rows={2}
-                        className="rounded-2xl bg-secondary/20 border-none text-sm resize-none"
-                      />
-                      <p className="text-[9px] text-muted-foreground font-bold text-right">
-                        {netDescription.length}/140
-                      </p>
-                    </div>
-
-                    {/* Ad Image */}
-                    <div className="space-y-1.5">
-                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                        Ad Image (1080x1080 or 1080x1920) —{" "}
-                        {isPopupRequiredImage ? "Required for Pop-up" : "Optional for Push"}
-                      </label>
-                      {!netImagePreviewUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => netImageInputRef.current?.click()}
-                          className="w-full h-32 rounded-2xl border-2 border-dashed border-primary/25 hover:border-primary/60 bg-secondary/10 hover:bg-primary/5 transition-all flex flex-col items-center justify-center gap-1.5"
-                        >
-                          <ImageIcon className="h-6 w-6 text-primary" />
-                          <p className="text-xs font-black uppercase tracking-tight">
-                            Tap to upload ad image
-                          </p>
-                          <p className="text-[9px] text-muted-foreground font-bold">
-                            Square 1080x1080 or Vertical 1080x1920
-                          </p>
-                        </button>
-                      ) : (
-                        <div className="relative rounded-2xl overflow-hidden border border-primary/15 bg-secondary/20 max-h-60 flex items-center justify-center">
-                          <img
-                            src={netImagePreviewUrl}
-                            alt="Ad creative preview"
-                            className="max-h-60 w-auto object-contain"
-                          />
-                          <button
-                            type="button"
-                            onClick={removeNetImage}
-                            className="absolute top-2.5 right-2.5 h-7 w-7 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-destructive"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      )}
-                      <input
-                        ref={netImageInputRef}
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={handleNetImageSelect}
-                      />
-                    </div>
-
-                    {/* Destination & Button Text */}
-                    <div className="space-y-2.5">
-                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                        Destination When Tapped
-                      </label>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        {(
-                          [
-                            { id: "whatsapp", label: "WhatsApp Number" },
-                            { id: "url", label: "Website URL" },
-                            { id: "vimore_post", label: "ViMore Post" },
-                            { id: "vimore_profile", label: "ViMore Profile" },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => {
-                              setNetDestType(opt.id);
-                              setNetDestValue("");
-                            }}
-                            className={cn(
-                              "px-3 py-2.5 rounded-xl border-2 text-[10px] font-black uppercase tracking-tight transition-all",
-                              netDestType === opt.id
-                                ? "border-primary bg-primary/5 text-primary"
-                                : "border-border bg-secondary/10 text-muted-foreground hover:border-primary/30"
-                            )}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                      <Input
-                        placeholder={
-                          netDestType === "whatsapp"
-                            ? "+231 88 xxx xxxx"
-                            : netDestType === "url"
-                            ? "https://yourbusiness.com"
-                            : netDestType === "vimore_post"
-                            ? "Post ID or https://vimore.cfd/post/..."
-                            : "@username or https://vimore.cfd/profile/..."
-                        }
-                        value={netDestValue}
-                        onChange={(e) => setNetDestValue(e.target.value)}
-                        className="h-12 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
-                      />
-                    </div>
-
-                    {/* Button Text */}
-                    <div className="space-y-2">
-                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                        Button Text
-                      </label>
-                      <div className="flex flex-wrap gap-2">
-                        {AD_BUTTON_TEXT_OPTIONS.map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setNetButtonText(preset)}
-                            className={cn(
-                              "px-3 py-1.5 rounded-xl text-[10px] font-black uppercase border transition-all",
-                              netButtonText === preset
-                                ? "bg-primary text-white border-primary"
-                                : "bg-secondary/20 text-muted-foreground border-border hover:border-primary/40"
-                            )}
-                          >
-                            {preset}
-                          </button>
-                        ))}
-                      </div>
-                      <Input
-                        value={netButtonText}
-                        onChange={(e) => setNetButtonText(e.target.value)}
-                        maxLength={24}
-                        placeholder="Custom button label"
-                        className="h-11 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
-                      />
-                    </div>
-
-                    {/* Target Apps + Schedule (for Other Apps API types) */}
-                    {hasOtherAppNetworkSelected && (
-                      <div className="space-y-4 rounded-2xl bg-secondary/15 border border-primary/10 p-4">
-                        <div className="space-y-2">
-                          <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                            Target Apps (Other Apps API)
-                          </label>
-                          <div className="flex flex-wrap gap-2">
-                            {OTHER_APP_TARGETS.map((app) => {
-                              const active = netTargetApps.includes(app);
-                              return (
-                                <button
-                                  key={app}
-                                  type="button"
-                                  onClick={() => toggleTargetApp(app)}
-                                  className={cn(
-                                    "px-3 py-1.5 rounded-xl text-[10px] font-black uppercase border transition-all",
-                                    active
-                                      ? "bg-primary text-white border-primary"
-                                      : "bg-white dark:bg-card text-muted-foreground border-border hover:border-primary/40"
-                                  )}
-                                >
-                                  {app}
-                                </button>
-                              );
-                            })}
-                            {netTargetApps
-                              .filter(
-                                (a) => !(OTHER_APP_TARGETS as readonly string[]).includes(a)
-                              )
-                              .map((customApp) => (
-                                <button
-                                  key={customApp}
-                                  type="button"
-                                  onClick={() => toggleTargetApp(customApp)}
-                                  className="px-3 py-1.5 rounded-xl text-[10px] font-black uppercase border bg-primary text-white border-primary flex items-center gap-1"
-                                >
-                                  {customApp}
-                                  <X className="h-3 w-3" />
-                                </button>
-                              ))}
-                          </div>
-                          <div className="flex gap-2">
-                            <Input
-                              placeholder="Custom App Name (e.g. ShopLR)"
-                              value={customAppInput}
-                              onChange={(e) => setCustomAppInput(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                  e.preventDefault();
-                                  handleAddCustomApp();
-                                }
-                              }}
-                              className="h-10 rounded-xl bg-white dark:bg-card border border-border text-xs font-bold"
-                            />
-                            <Button
-                              type="button"
-                              variant="outline"
-                              onClick={handleAddCustomApp}
-                              className="h-10 rounded-xl px-3 text-xs font-black gap-1"
-                            >
-                              <Plus className="h-3.5 w-3.5" /> Add
-                            </Button>
-                          </div>
-                        </div>
-
-                        {/* Schedule controls for Other Apps */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                          <div className="space-y-1.5">
-                            <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                              When to Show
-                            </label>
-                            <select
-                              value={netWhenToShow}
-                              onChange={(e) =>
-                                setNetWhenToShow(e.target.value as WhenToShowOption)
-                              }
-                              className="w-full h-11 rounded-xl bg-white dark:bg-card border border-border px-3 text-xs font-bold"
-                            >
-                              {WHEN_TO_SHOW_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                            {netWhenToShow !== "on_app_open" && (
-                              <Input
-                                placeholder={
-                                  netWhenToShow === "after_minutes"
-                                    ? "Minutes (e.g. 5)"
-                                    : netWhenToShow === "after_action"
-                                    ? "Action (e.g. song_play)"
-                                    : netWhenToShow === "custom_time"
-                                    ? "Time HH:MM (e.g. 18:30)"
-                                    : "Hours (e.g. 4)"
-                                }
-                                value={netWhenToShowValue}
-                                onChange={(e) => setNetWhenToShowValue(e.target.value)}
-                                className="h-10 rounded-xl bg-white dark:bg-card border border-border text-xs font-bold"
-                              />
-                            )}
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                              Frequency
-                            </label>
-                            <select
-                              value={netFrequency}
-                              onChange={(e) =>
-                                setNetFrequency(e.target.value as FrequencyOption)
-                              }
-                              className="w-full h-11 rounded-xl bg-white dark:bg-card border border-border px-3 text-xs font-bold"
-                            >
-                              {FREQUENCY_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                            {netFrequency === "custom" && (
-                              <Input
-                                placeholder="e.g. 2 per day"
-                                value={netFrequencyValue}
-                                onChange={(e) => setNetFrequencyValue(e.target.value)}
-                                className="h-10 rounded-xl bg-white dark:bg-card border border-border text-xs font-bold"
-                              />
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="space-y-1.5">
-                            <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                              Delay Before Showing
-                            </label>
-                            <div className="grid grid-cols-4 gap-1.5">
-                              {DELAY_SECONDS_OPTIONS.map((sec) => (
-                                <button
-                                  key={sec}
-                                  type="button"
-                                  onClick={() => setNetShowAfterSec(sec)}
-                                  className={cn(
-                                    "py-2 rounded-xl text-[10px] font-black border transition-all",
-                                    netShowAfterSec === sec
-                                      ? "bg-primary text-white border-primary"
-                                      : "bg-white dark:bg-card text-muted-foreground border-border"
-                                  )}
-                                >
-                                  {sec}s
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                              Close Button
-                            </label>
-                            <div className="h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 px-3 flex items-center text-[11px] font-black text-emerald-700 dark:text-emerald-400">
-                              Show X after 5 sec — REQUIRED
-                            </div>
-                          </div>
-                        </div>
-                      </div>
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={isPushSelected}
+                  onClick={togglePushOption}
+                  className={cn(
+                    "flex items-center gap-4 p-4 sm:p-5 rounded-2xl border-2 transition-all text-left active:scale-[0.99]",
+                    isPushSelected
+                      ? "border-primary bg-primary/5"
+                      : "border-border bg-secondary/10 hover:border-primary/30"
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "h-6 w-6 rounded-lg border-2 flex items-center justify-center shrink-0 transition-colors",
+                      isPushSelected
+                        ? "bg-primary border-primary text-white"
+                        : "border-muted-foreground/40 bg-background"
                     )}
-
-                    {/* Duration 1 - 30 days */}
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                          Push / Pop-up Duration
-                        </label>
-                        <span className="text-[9px] text-muted-foreground font-black">
-                          Min {NETWORK_AD_MIN_DAYS} · Max {NETWORK_AD_MAX_DAYS} days
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setNetDays((d) => Math.max(NETWORK_AD_MIN_DAYS, d - 1))}
-                          className="h-12 w-12 rounded-2xl bg-secondary/40 flex items-center justify-center text-xl font-black text-muted-foreground hover:bg-primary/10 hover:text-primary transition-all shrink-0"
-                        >
-                          −
-                        </button>
-                        <div className="flex-1 h-12 rounded-2xl bg-secondary/20 flex items-center justify-center gap-1">
-                          <span className="text-2xl font-black tabular-nums">{netDays}</span>
-                          <span className="text-sm text-muted-foreground font-bold">
-                            day{netDays > 1 ? "s" : ""}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setNetDays((d) => Math.min(NETWORK_AD_MAX_DAYS, d + 1))}
-                          className="h-12 w-12 rounded-2xl bg-secondary/40 flex items-center justify-center text-xl font-black text-muted-foreground hover:bg-primary/10 hover:text-primary transition-all shrink-0"
-                        >
-                          +
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-between px-1 text-[9px] text-muted-foreground font-bold">
-                        <span className="flex items-center gap-1">
-                          <Calendar className="h-3 w-3" />
-                          Start: {format(new Date(), "MMM d, yyyy")} → End:{" "}
-                          {format(netExpiresAt, "MMM d, yyyy")}
-                        </span>
-                        <span>
-                          {networkTotalCost} Credits ({formatCreditsUsd(networkTotalCost)})
-                        </span>
-                      </div>
-                    </div>
+                  >
+                    {isPushSelected && <Check className="h-4 w-4 stroke-[3]" />}
                   </div>
-                </div>
-
-                {/* Live Phone Preview */}
-                <NetworkAdLivePhonePreview
-                  selectedTypes={selectedNetworkTypes}
-                  title={netTitle}
-                  description={netDescription}
-                  imageUrl={netImagePreviewUrl}
-                  buttonText={netButtonText}
-                  targetApps={netTargetApps}
-                  showAfterSec={netShowAfterSec}
-                />
+                  <div className="flex-1 min-w-0">
+                    <p
+                      className={cn(
+                        "text-xs sm:text-sm font-black tracking-tight",
+                        isPushSelected ? "text-primary" : "text-foreground"
+                      )}
+                    >
+                      IN-APP PUSH - ViMore + Other Apps — 50 C / day
+                    </p>
+                  </div>
+                </button>
               </div>
-            )}
 
-            {/* ── EXISTING FEED AD SECTION (PRESERVED INTACT) ── */}
-            {hasFeedSelected && (
+              <p className="text-[11px] text-muted-foreground font-semibold px-1">
+                Ads Bundle includes: Feed, Reel, Story, Download, Pop-up in other apps — all for 75/day
+              </p>
+
+              {!hasAnySelected && (
+                <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 px-3.5 py-2.5 flex items-center gap-2 text-xs font-black text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>Select at least 1</span>
+                </div>
+              )}
+            </div>
+
+            {/* ── OPTION 1: ADS BUNDLE VIDEO + POP-UP CAMPAIGN ── */}
+            {isBundleSelected && (
               <div className="bg-white dark:bg-card border border-primary/10 rounded-[2rem] overflow-hidden shadow-sm">
                 <div className="bg-primary/5 border-b border-primary/10 px-6 py-4">
                   <h2 className="font-black italic uppercase tracking-tighter text-base">
-                    Feed Video Ad Campaign
+                    Ads Bundle Campaign
                   </h2>
                   <p className="text-[9px] text-muted-foreground font-black uppercase tracking-widest mt-0.5">
-                    {FEED_CREDITS_PER_DAY} Credits/day covers all 4 positions · Min {FEED_MIN_DAYS} days · Video only · Max {MAX_VIDEO_SECONDS}s
+                    {ADS_BUNDLE_CREDITS_PER_DAY} Credits/day covers Feed, Reel, Story, Download &amp; Partner Pop-up API · Video max {MAX_VIDEO_SECONDS}s
                   </p>
                 </div>
 
@@ -1303,123 +1021,10 @@ export default function AdvertisePage() {
                     />
                   </div>
 
-                  {/* Placements */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                        Where Should Your Feed Ad Appear? ({placements.length}/4 Selected)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={toggleAllPlacements}
-                        className="text-[9px] font-black uppercase tracking-widest text-primary hover:underline"
-                      >
-                        {allPlacementsSelected ? "Feed Only" : "Select All 4"}
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {(
-                        [
-                          { id: "feed" as AdPlacement, icon: LayoutList },
-                          { id: "reel" as AdPlacement, icon: Film },
-                          { id: "story" as AdPlacement, icon: Clapperboard },
-                          { id: "download" as AdPlacement, icon: Download },
-                        ] as const
-                      ).map(({ id, icon: Icon }) => {
-                        const meta = AD_PLACEMENT_META[id];
-                        const selected = placements.includes(id);
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => togglePlacement(id)}
-                            className={cn(
-                              "flex items-start gap-3 p-3.5 rounded-2xl border-2 transition-all text-left active:scale-[0.98]",
-                              selected
-                                ? "border-primary bg-primary/5"
-                                : "border-border bg-secondary/10 hover:border-primary/30"
-                            )}
-                          >
-                            <Icon
-                              className={cn(
-                                "h-5 w-5 mt-0.5 shrink-0",
-                                selected ? "text-primary" : "text-muted-foreground"
-                              )}
-                            />
-                            <div className="flex-1 min-w-0">
-                              <p
-                                className={cn(
-                                  "text-xs font-black uppercase tracking-tight",
-                                  selected ? "text-primary" : "text-foreground"
-                                )}
-                              >
-                                {meta.label}
-                              </p>
-                              <p className="text-[10px] text-muted-foreground font-semibold mt-0.5 leading-snug">
-                                {meta.description}
-                              </p>
-                            </div>
-                            <div
-                              className={cn(
-                                "h-5 w-5 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 transition-colors",
-                                selected
-                                  ? "bg-primary border-primary text-white"
-                                  : "border-muted-foreground/30"
-                              )}
-                            >
-                              {selected && <Check className="h-3 w-3" />}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Feed Days */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                        Feed Ad Duration
-                      </label>
-                      <span className="text-[9px] text-muted-foreground font-black">
-                        Min {FEED_MIN_DAYS} · Max 90 days
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setFeedDays((d) => Math.max(FEED_MIN_DAYS, d - 1))}
-                        className="h-12 w-12 rounded-2xl bg-secondary/40 flex items-center justify-center text-xl font-black text-muted-foreground hover:bg-primary/10 hover:text-primary transition-all shrink-0"
-                      >
-                        −
-                      </button>
-                      <div className="flex-1 h-12 rounded-2xl bg-secondary/20 flex items-center justify-center gap-1">
-                        <span className="text-2xl font-black tabular-nums">{feedDays}</span>
-                        <span className="text-sm text-muted-foreground font-bold">days</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setFeedDays((d) => Math.min(90, d + 1))}
-                        className="h-12 w-12 rounded-2xl bg-secondary/40 flex items-center justify-center text-xl font-black text-muted-foreground hover:bg-primary/10 hover:text-primary transition-all shrink-0"
-                      >
-                        +
-                      </button>
-                    </div>
-                    <div className="flex items-center justify-between px-1 text-[9px] text-muted-foreground font-bold">
-                      <span className="flex items-center gap-1">
-                        <Calendar className="h-3 w-3" />
-                        {format(new Date(), "MMM d")} → {format(feedExpiresAt, "MMM d, yyyy")}
-                      </span>
-                      <span>
-                        {feedTotalCost} Credits ({formatCreditsUsd(feedTotalCost)})
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Feed Video Upload */}
+                  {/* Bundle Image or <=45s Video Upload */}
                   <div className="space-y-1.5">
                     <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                      Ad Video (Max {MAX_VIDEO_SECONDS}s)
+                      Ad Creative (Image or Video Max {MAX_VIDEO_SECONDS}s)
                     </label>
                     {!videoFile ? (
                       <button
@@ -1432,13 +1037,28 @@ export default function AdvertisePage() {
                         </div>
                         <div className="text-center">
                           <p className="text-xs font-black uppercase tracking-tight">
-                            Tap to upload video
+                            Tap to upload image or video
                           </p>
                           <p className="text-[9px] text-muted-foreground font-bold mt-0.5">
-                            MP4, MOV, WebM · Max {MAX_VIDEO_SECONDS} seconds
+                            PNG, JPG, WebP OR MP4, MOV, WebM · Max {MAX_VIDEO_SECONDS}s
                           </p>
                         </div>
                       </button>
+                    ) : bundleMediaType === "image" ? (
+                      <div className="relative rounded-2xl overflow-hidden border border-primary/15 bg-secondary/20 max-h-64 flex items-center justify-center">
+                        <img
+                          src={videoPreviewUrl!}
+                          alt="Ads Bundle creative preview"
+                          className="max-h-64 w-auto object-contain"
+                        />
+                        <button
+                          type="button"
+                          onClick={removeVideo}
+                          className="absolute top-2.5 right-2.5 h-7 w-7 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-destructive"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     ) : (
                       <div className="relative rounded-2xl overflow-hidden bg-black aspect-video">
                         <video
@@ -1478,10 +1098,428 @@ export default function AdvertisePage() {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="video/*"
+                      accept="image/*,video/*"
                       className="hidden"
                       onChange={handleVideoSelect}
                     />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ── OPTION 2: IN-APP PUSH BUILDER SECTION ── */}
+            {isPushSelected && (
+              <div className="space-y-5">
+                <div className="bg-white dark:bg-card border border-primary/10 rounded-[2rem] overflow-hidden shadow-sm">
+                  <div className="bg-primary/5 border-b border-primary/10 px-6 py-4">
+                    <h2 className="font-black italic uppercase tracking-tighter text-base">
+                      In-App Push Ad Details
+                    </h2>
+                    <p className="text-[9px] text-muted-foreground font-black uppercase tracking-widest mt-0.5">
+                      {IN_APP_PUSH_CREDITS_PER_DAY} Credits/day ({formatCreditsUsd(IN_APP_PUSH_CREDITS_PER_DAY)}/day) · Covers ViMore + Other Apps
+                    </p>
+                  </div>
+
+                  <div className="p-5 sm:p-6 space-y-5">
+                    {/* Title */}
+                    <div className="space-y-1.5">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                        Ad Title (Max 60 chars)
+                      </label>
+                      <Input
+                        placeholder="e.g. New Shop in Red Light - 50% Off!"
+                        value={netTitle}
+                        onChange={(e) => setNetTitle(e.target.value)}
+                        maxLength={60}
+                        className="h-12 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
+                      />
+                      <p className="text-[9px] text-muted-foreground font-bold text-right">
+                        {netTitle.length}/60
+                      </p>
+                    </div>
+
+                    {/* Description */}
+                    <div className="space-y-1.5">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                        Ad Description (Max 140 chars)
+                      </label>
+                      <Textarea
+                        placeholder="Short, clear offer for customers..."
+                        value={netDescription}
+                        onChange={(e) => setNetDescription(e.target.value)}
+                        maxLength={140}
+                        rows={2}
+                        className="rounded-2xl bg-secondary/20 border-none text-sm resize-none"
+                      />
+                      <p className="text-[9px] text-muted-foreground font-bold text-right">
+                        {netDescription.length}/140
+                      </p>
+                    </div>
+
+                    {/* Ad Image or <=45s Video */}
+                    <div className="space-y-1.5">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                        Ad Image or Video (Max {MAX_VIDEO_SECONDS}s) — Optional for Push
+                      </label>
+                      {!netImagePreviewUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => netImageInputRef.current?.click()}
+                          className="w-full h-32 rounded-2xl border-2 border-dashed border-primary/25 hover:border-primary/60 bg-secondary/10 hover:bg-primary/5 transition-all flex flex-col items-center justify-center gap-1.5"
+                        >
+                          <ImageIcon className="h-6 w-6 text-primary" />
+                          <p className="text-xs font-black uppercase tracking-tight">
+                            Tap to upload image or video
+                          </p>
+                          <p className="text-[9px] text-muted-foreground font-bold">
+                            Image OR Video (MP4, MOV, WebM · Max {MAX_VIDEO_SECONDS}s)
+                          </p>
+                        </button>
+                      ) : (
+                        <div className="relative rounded-2xl overflow-hidden border border-primary/15 bg-secondary/20 max-h-60 flex items-center justify-center">
+                          {netMediaType === "video" ? (
+                            <video
+                              src={netImagePreviewUrl}
+                              autoPlay
+                              muted
+                              loop
+                              playsInline
+                              controls
+                              className="max-h-60 w-auto object-contain bg-black"
+                            />
+                          ) : (
+                            <img
+                              src={netImagePreviewUrl}
+                              alt="Ad creative preview"
+                              className="max-h-60 w-auto object-contain"
+                            />
+                          )}
+                          {netMediaType === "video" && netMediaDuration > 0 && (
+                            <span className="absolute top-2.5 left-2.5 bg-black/70 text-white text-[9px] font-black px-2 py-0.5 rounded-full">
+                              {netMediaDuration}s
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={removeNetImage}
+                            className="absolute top-2.5 right-2.5 h-7 w-7 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-destructive"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                      <input
+                        ref={netImageInputRef}
+                        type="file"
+                        accept="image/*,video/*"
+                        className="hidden"
+                        onChange={handleNetImageSelect}
+                      />
+                    </div>
+
+                    {/* Destination & Button Text */}
+                    <div className="space-y-2.5">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                        Destination When Tapped
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {(
+                          [
+                            { id: "whatsapp", label: "WhatsApp Number" },
+                            { id: "url", label: "Website URL" },
+                            { id: "vimore_post", label: "ViMore Post" },
+                            { id: "vimore_profile", label: "ViMore Profile" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setNetDestType(opt.id);
+                              setNetDestValue("");
+                            }}
+                            className={cn(
+                              "px-3 py-2.5 rounded-xl border-2 text-[10px] font-black uppercase tracking-tight transition-all",
+                              netDestType === opt.id
+                                ? "border-primary bg-primary/5 text-primary"
+                                : "border-border bg-secondary/10 text-muted-foreground hover:border-primary/30"
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      <Input
+                        placeholder={
+                          netDestType === "whatsapp"
+                            ? "+231 88 xxx xxxx"
+                            : netDestType === "url"
+                            ? "https://yourbusiness.com"
+                            : netDestType === "vimore_post"
+                            ? "Post ID or https://vimore.cfd/post/..."
+                            : "@username or https://vimore.cfd/profile/..."
+                        }
+                        value={netDestValue}
+                        onChange={(e) => setNetDestValue(e.target.value)}
+                        className="h-12 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
+                      />
+                    </div>
+
+                    {/* Button Text */}
+                    <div className="space-y-2">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                        Button Text
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {AD_BUTTON_TEXT_OPTIONS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setNetButtonText(preset)}
+                            className={cn(
+                              "px-3 py-1.5 rounded-xl text-[10px] font-black uppercase border transition-all",
+                              netButtonText === preset
+                                ? "bg-primary text-white border-primary"
+                                : "bg-secondary/20 text-muted-foreground border-border hover:border-primary/40"
+                            )}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                      <Input
+                        value={netButtonText}
+                        onChange={(e) => setNetButtonText(e.target.value)}
+                        maxLength={24}
+                        placeholder="Custom button label"
+                        className="h-11 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Phone Preview */}
+                <NetworkAdLivePhonePreview
+                  selectedTypes={selectedNetworkTypes}
+                  title={netTitle}
+                  description={netDescription}
+                  imageUrl={netImagePreviewUrl}
+                  mediaType={netMediaType}
+                  buttonText={netButtonText}
+                  targetApps={netTargetApps}
+                  showAfterSec={netShowAfterSec}
+                />
+              </div>
+            )}
+
+            {/* ── PARTNER APPS DELIVERY + UNIFIED DAYS PICKER ── */}
+            {hasAnySelected && (
+              <div className="bg-white dark:bg-card border border-primary/10 rounded-[2rem] p-5 sm:p-6 shadow-sm space-y-5">
+                <div className="space-y-4 rounded-2xl bg-secondary/15 border border-primary/10 p-4">
+                  <div className="space-y-2">
+                    <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                      Partner Target Apps (Other Apps via API)
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {OTHER_APP_TARGETS.map((app) => {
+                        const active = netTargetApps.includes(app);
+                        return (
+                          <button
+                            key={app}
+                            type="button"
+                            onClick={() => toggleTargetApp(app)}
+                            className={cn(
+                              "px-3 py-1.5 rounded-xl text-[10px] font-black uppercase border transition-all",
+                              active
+                                ? "bg-primary text-white border-primary"
+                                : "bg-white dark:bg-card text-muted-foreground border-border hover:border-primary/40"
+                            )}
+                          >
+                            {app}
+                          </button>
+                        );
+                      })}
+                      {netTargetApps
+                        .filter(
+                          (a) => !(OTHER_APP_TARGETS as readonly string[]).includes(a)
+                        )
+                        .map((customApp) => (
+                          <button
+                            key={customApp}
+                            type="button"
+                            onClick={() => toggleTargetApp(customApp)}
+                            className="px-3 py-1.5 rounded-xl text-[10px] font-black uppercase border bg-primary text-white border-primary flex items-center gap-1"
+                          >
+                            {customApp}
+                            <X className="h-3 w-3" />
+                          </button>
+                        ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <Input
+                        placeholder="Custom App Name (e.g. ShopLR)"
+                        value={customAppInput}
+                        onChange={(e) => setCustomAppInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleAddCustomApp();
+                          }
+                        }}
+                        className="h-10 rounded-xl bg-white dark:bg-card border border-border text-xs font-bold"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={handleAddCustomApp}
+                        className="h-10 rounded-xl px-3 text-xs font-black gap-1"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Schedule controls for Other Apps */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div className="space-y-1.5">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                        When to Show
+                      </label>
+                      <select
+                        value={netWhenToShow}
+                        onChange={(e) =>
+                          setNetWhenToShow(e.target.value as WhenToShowOption)
+                        }
+                        className="w-full h-11 rounded-xl bg-white dark:bg-card border border-border px-3 text-xs font-bold"
+                      >
+                        {WHEN_TO_SHOW_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      {netWhenToShow !== "on_app_open" && (
+                        <Input
+                          placeholder={
+                            netWhenToShow === "after_minutes"
+                              ? "Minutes (e.g. 5)"
+                              : netWhenToShow === "after_action"
+                              ? "Action (e.g. song_play)"
+                              : netWhenToShow === "custom_time"
+                              ? "Time HH:MM (e.g. 18:30)"
+                              : "Hours (e.g. 4)"
+                          }
+                          value={netWhenToShowValue}
+                          onChange={(e) => setNetWhenToShowValue(e.target.value)}
+                          className="h-10 rounded-xl bg-white dark:bg-card border border-border text-xs font-bold"
+                        />
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                        Frequency
+                      </label>
+                      <select
+                        value={netFrequency}
+                        onChange={(e) =>
+                          setNetFrequency(e.target.value as FrequencyOption)
+                        }
+                        className="w-full h-11 rounded-xl bg-white dark:bg-card border border-border px-3 text-xs font-bold"
+                      >
+                        {FREQUENCY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      {netFrequency === "custom" && (
+                        <Input
+                          placeholder="e.g. 2 per day"
+                          value={netFrequencyValue}
+                          onChange={(e) => setNetFrequencyValue(e.target.value)}
+                          className="h-10 rounded-xl bg-white dark:bg-card border border-border text-xs font-bold"
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                        Delay Before Showing
+                      </label>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {DELAY_SECONDS_OPTIONS.map((sec) => (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() => setNetShowAfterSec(sec)}
+                            className={cn(
+                              "py-2 rounded-xl text-[10px] font-black border transition-all",
+                              netShowAfterSec === sec
+                                ? "bg-primary text-white border-primary"
+                                : "bg-white dark:bg-card text-muted-foreground border-border"
+                            )}
+                          >
+                            {sec}s
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                        Close Button
+                      </label>
+                      <div className="h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 px-3 flex items-center text-[11px] font-black text-emerald-700 dark:text-emerald-400">
+                        Show X after 5 sec — REQUIRED
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Unified Days Picker (1 - 30 days, default 5) */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                      Campaign Duration (Days)
+                    </label>
+                    <span className="text-[9px] text-muted-foreground font-black">
+                      Min {NETWORK_AD_MIN_DAYS} · Max {NETWORK_AD_MAX_DAYS} days
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setDays((d) => Math.max(NETWORK_AD_MIN_DAYS, d - 1))}
+                      className="h-12 w-12 rounded-2xl bg-secondary/40 flex items-center justify-center text-xl font-black text-muted-foreground hover:bg-primary/10 hover:text-primary transition-all shrink-0"
+                    >
+                      −
+                    </button>
+                    <div className="flex-1 h-12 rounded-2xl bg-secondary/20 flex items-center justify-center gap-1">
+                      <span className="text-2xl font-black tabular-nums">{days}</span>
+                      <span className="text-sm text-muted-foreground font-bold">
+                        day{days > 1 ? "s" : ""}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDays((d) => Math.min(NETWORK_AD_MAX_DAYS, d + 1))}
+                      className="h-12 w-12 rounded-2xl bg-secondary/40 flex items-center justify-center text-xl font-black text-muted-foreground hover:bg-primary/10 hover:text-primary transition-all shrink-0"
+                    >
+                      +
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between px-1 text-[9px] text-muted-foreground font-bold">
+                    <span className="flex items-center gap-1">
+                      <Calendar className="h-3 w-3" />
+                      Start: {format(new Date(), "MMM d, yyyy")} → End:{" "}
+                      {format(expiresAt, "MMM d, yyyy")}
+                    </span>
+                    <span>
+                      {dailyRate} C/day × {days}d = {combinedTotalCost} Credits ({formatCreditsUsd(combinedTotalCost)})
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1508,20 +1546,26 @@ export default function AdvertisePage() {
                 </div>
 
                 <div className="space-y-1 text-[10px] font-bold text-muted-foreground border-t border-cyan-200/60 dark:border-cyan-800/30 pt-2">
-                  {selectedNetworkTypes.map((type) => (
-                    <div key={type} className="flex justify-between">
-                      <span>{AD_TYPE_META[type].label}</span>
+                  {isBundleSelected && (
+                    <div className="flex justify-between">
+                      <span>Ads Bundle (Feed + Reel + Story + Download + Pop-up API)</span>
                       <span className="text-foreground">
-                        50 Credits × {netDays}d = {50 * netDays} Credits
+                        {ADS_BUNDLE_CREDITS_PER_DAY} Credits × {days}d = {bundleTotalCost} Credits
                       </span>
                     </div>
-                  ))}
-                  {hasFeedSelected && (
+                  )}
+                  {isPushSelected && (
                     <div className="flex justify-between">
-                      <span>Feed Ad ({formatPlacementLabels(placements)})</span>
+                      <span>In-App Push (ViMore + Other Apps)</span>
                       <span className="text-foreground">
-                        {FEED_CREDITS_PER_DAY} Credits × {feedDays}d = {feedTotalCost} Credits
+                        {IN_APP_PUSH_CREDITS_PER_DAY} Credits × {days}d = {pushTotalCost} Credits
                       </span>
+                    </div>
+                  )}
+                  {!hasAnySelected && (
+                    <div className="flex justify-between text-amber-700 dark:text-amber-400">
+                      <span>Select at least 1</span>
+                      <span>0 Credits ($0.00)</span>
                     </div>
                   )}
                   <div className="flex justify-between pt-1 border-t border-cyan-200/40">
@@ -1529,7 +1573,7 @@ export default function AdvertisePage() {
                     <span
                       className={cn(
                         "font-black",
-                        displayBalance < combinedTotalCost
+                        hasAnySelected && displayBalance < combinedTotalCost
                           ? "text-destructive"
                           : "text-emerald-600 dark:text-emerald-400"
                       )}
@@ -1540,7 +1584,7 @@ export default function AdvertisePage() {
                 </div>
               </div>
 
-              {displayBalance < combinedTotalCost && (
+              {hasAnySelected && displayBalance < combinedTotalCost && (
                 <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/40 rounded-2xl p-4 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
                     <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
@@ -1613,7 +1657,7 @@ export default function AdvertisePage() {
 
               <Button
                 onClick={handleSubmit}
-                disabled={isUploading}
+                disabled={isUploading || !hasAnySelected}
                 className="w-full h-14 rounded-2xl bg-primary text-white font-black italic uppercase tracking-widest text-sm gap-2 shadow-xl shadow-primary/20 hover:bg-primary/90 transition-all active:scale-[0.98] disabled:opacity-60"
               >
                 {isUploading ? (
@@ -1621,10 +1665,15 @@ export default function AdvertisePage() {
                     <Loader2 className="h-5 w-5 animate-spin" />
                     {uploadStepLabel[uploadStep] || "Processing..."}
                   </>
+                ) : !hasAnySelected ? (
+                  <>
+                    <AlertTriangle className="h-5 w-5" />
+                    Select at least 1
+                  </>
                 ) : (
                   <>
                     <Zap className="h-5 w-5" />
-                    Launch Ad — {combinedTotalCost} Credits ({formatCreditsUsd(combinedTotalCost)})
+                    {`LAUNCH AD — ${combinedTotalCost} CREDITS (${formatCreditsUsd(combinedTotalCost)})`}
                   </>
                 )}
               </Button>
@@ -1683,11 +1732,20 @@ export default function AdvertisePage() {
                     >
                       <div className="flex items-start gap-3 p-4 border-b border-primary/5">
                         {ad.image_url ? (
-                          <img
-                            src={ad.image_url}
-                            alt={ad.title}
-                            className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10"
-                          />
+                          isAdMediaVideo(ad.image_url, ad.media_type) ? (
+                            <video
+                              src={ad.image_url}
+                              muted
+                              playsInline
+                              className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10 bg-black"
+                            />
+                          ) : (
+                            <img
+                              src={ad.image_url}
+                              alt={ad.title}
+                              className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10"
+                            />
+                          )
                         ) : (
                           <div className="h-12 w-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
                             {ad.ad_type === "popup_api" ? (

@@ -281,3 +281,42 @@ export function precacheRoutes(routes: string[]): void {
     .then(reg => { reg.active?.postMessage({ type: 'PRECACHE_ROUTES', routes }); })
     .catch(() => {});
 }
+
+const GIF_OFFLINE_CACHE = 'vimore-gifs-offline-v1';
+
+export async function cacheGifOffline(url?: string | null): Promise<void> {
+  if (typeof window === 'undefined' || !url) return;
+  if (!url.startsWith('http') && !url.startsWith('/api/gifs/image')) return;
+  pinMediaInSW([url]);
+  try {
+    if ('caches' in window) {
+      const cache = await caches.open(GIF_OFFLINE_CACHE);
+      const existing = await cache.match(url);
+      if (!existing) {
+        const res = await fetch(url, {
+          mode: url.startsWith('/') ? 'same-origin' : 'cors',
+          redirect: 'follow',
+        }).catch(() => null);
+        if (res && res.ok) {
+          await cache.put(url, res);
+        }
+      }
+    }
+  } catch {
+    /* best-effort offline caching */
+  }
+}
+
+export async function getCachedGifBlobUrl(url?: string | null): Promise<string | null> {
+  if (typeof window === 'undefined' || !url || !('caches' in window)) return null;
+  try {
+    const cache = await caches.open(GIF_OFFLINE_CACHE);
+    const match = await cache.match(url);
+    if (!match) return null;
+    const blob = await match.blob();
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
+

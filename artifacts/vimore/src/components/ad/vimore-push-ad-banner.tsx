@@ -7,8 +7,19 @@ import { usePosts } from "@/context/PostContext";
 import { useCall } from "@/context/CallContext";
 import { useLive } from "@/context/LiveContext";
 import { authFetch } from "@/lib/auth-fetch";
-import { PUSH_AD_INTERVAL_MS, sanitizeDestinationUrl } from "@/lib/ads-network-shared";
+import { PUSH_AD_INTERVAL_MS, isAdMediaVideo, sanitizeDestinationUrl } from "@/lib/ads-network-shared";
+import { toProxyUrl } from "@/lib/appwrite";
 import { safeJson } from "@/lib/utils";
+
+function normalizePushImageUrl(rawUrl?: string): string {
+  const val = String(rawUrl || "").trim();
+  if (!val) return "";
+  const apiFileMatch = val.match(/\/api\/file\/([^/]+)\/([^/?#]+)(\?[^#]*)?/i);
+  if (apiFileMatch) {
+    return `/api/file/${apiFileMatch[1]}/${apiFileMatch[2]}${apiFileMatch[3] || ""}`;
+  }
+  return toProxyUrl(val);
+}
 
 interface PushAdPayload {
   ad_id: string;
@@ -16,6 +27,7 @@ interface PushAdPayload {
   title: string;
   description: string;
   image_url?: string;
+  media_type?: "image" | "video";
   button_text: string;
   destination_url: string;
 }
@@ -93,6 +105,7 @@ export function ViMorePushAdBanner() {
 
   const [ad, setAd] = useState<PushAdPayload | null>(null);
   const [visible, setVisible] = useState(false);
+  const [imgError, setImgError] = useState(false);
 
   const typingUntilRef = useRef<number>(0);
   const deferredDueToBusyRef = useRef<boolean>(false);
@@ -206,7 +219,12 @@ export function ViMorePushAdBanner() {
 
       deferredDueToBusyRef.current = false;
       viewRecordedForAdRef.current = null;
-      setAd({ ...data.ad, destination_url: safeDest });
+      setImgError(false);
+      setAd({
+        ...data.ad,
+        image_url: normalizePushImageUrl(data.ad.image_url),
+        destination_url: safeDest,
+      });
       setVisible(true);
       persistPushTimestamp(Date.now(), data.ad.ad_id);
     } catch {
@@ -354,12 +372,25 @@ export function ViMorePushAdBanner() {
       className="fixed top-3 left-0 right-0 z-[75] flex justify-center px-3 pointer-events-none"
     >
       <div className="pointer-events-auto w-full max-w-md bg-white/95 dark:bg-card/95 backdrop-blur-xl border border-primary/20 shadow-2xl rounded-2xl p-3.5 flex items-center gap-3 animate-in slide-in-from-top-6 duration-300">
-        {ad.image_url ? (
-          <img
-            src={ad.image_url}
-            alt={ad.title}
-            className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10 bg-secondary/30"
-          />
+        {ad.image_url && !imgError ? (
+          isAdMediaVideo(ad.image_url, ad.media_type) ? (
+            <video
+              src={ad.image_url}
+              autoPlay
+              muted
+              loop
+              playsInline
+              onError={() => setImgError(true)}
+              className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10 bg-black"
+            />
+          ) : (
+            <img
+              src={ad.image_url}
+              alt={ad.title}
+              onError={() => setImgError(true)}
+              className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10 bg-secondary/30"
+            />
+          )
         ) : (
           <div className="h-11 w-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
             <Megaphone className="h-5 w-5" />

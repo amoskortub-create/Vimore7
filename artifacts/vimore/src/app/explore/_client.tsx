@@ -13,6 +13,7 @@ import { OnlineIndicator } from "@/components/ui/online-indicator";
 import { usePosts } from "@/context/PostContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { databases, Query, COL, DATABASE_ID, BUCKET, getFileUrl } from "@/lib/appwrite";
+import { hasFreshPresence } from "@/lib/presence";
 import { 
   Search, 
   TrendingUp, 
@@ -33,7 +34,7 @@ import { getAdaptivePreview } from "@/lib/adaptive-media";
 
 export default function ExplorePage() {
   const router = useRouter();
-  const { settings, posts, currentUser, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, cancelFriendRequest, triggerHaptic } = usePosts();
+  const { settings, posts, currentUser, isOffline, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, cancelFriendRequest, triggerHaptic } = usePosts();
   const { t } = useTranslation();
   const { tier } = useNetwork();
 
@@ -60,7 +61,7 @@ export default function ExplorePage() {
         avatar: u.avatar_id ? getFileUrl(BUCKET.AVATARS, u.avatar_id) : '',
         category: u.category || 'Creator',
         isVerified: u.is_verified || false,
-        isOnline: u.is_online || false,
+        isOnline: hasFreshPresence(u.is_online, u.last_seen_at),
         lastSeenAt: u.last_seen_at || null,
       })));
     }).catch(() => {});
@@ -167,7 +168,7 @@ export default function ExplorePage() {
                        <AvatarFallback>{c.name[0]}</AvatarFallback>
                      </Avatar>
                      <OnlineIndicator
-                       isOnline={c.isOnline && !settings.isGhostMode}
+                       isOnline={!isOffline && hasFreshPresence(c.isOnline, c.lastSeenAt) && !settings.isGhostMode}
                        lastSeenAt={c.lastSeenAt}
                        dotClassName="h-2.5 w-2.5"
                        className="absolute -bottom-0.5 -right-0.5"
@@ -239,7 +240,7 @@ export default function ExplorePage() {
                         </Avatar>
                       </Link>
                       <OnlineIndicator
-                        isOnline={creator.isOnline && !settings.isGhostMode}
+                        isOnline={!isOffline && hasFreshPresence(creator.isOnline, creator.lastSeenAt) && !settings.isGhostMode}
                         lastSeenAt={creator.lastSeenAt}
                         dotClassName="h-3 w-3"
                         className="absolute -bottom-0.5 -right-0.5 border-2 border-white dark:border-card rounded-full"

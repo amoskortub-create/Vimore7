@@ -10,6 +10,7 @@ import {
   MessageCircle,
   Zap,
   X,
+  Smile,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,10 @@ import { usePosts, Post, PostComment } from "@/context/PostContext";
 import { useToast } from "@/hooks/use-toast";
 import { useTranslation } from "@/context/LanguageContext";
 import { cn } from "@/lib/utils";
+import { GifPickerSheet } from "@/components/shared/gif-picker-sheet";
+import { formatGifCommentText, type VimoreGifItem } from "@/lib/vimore-gifs";
+
+const QUICK_COMMENT_EMOJIS = ["😂", "🔥", "❤️", "😍", "👏", "👍", "🙏", "🎉", "🇱🇷", "💯"];
 import {
   databases,
   DATABASE_ID,
@@ -45,6 +50,8 @@ export default function PostDetailPage({ id }: { id: string }) {
   const [isSending, setIsSending] = useState(false);
   const [replyingTo, setReplyingTo] = useState<PostComment | null>(null);
   const [commentsLoaded, setCommentsLoaded] = useState(false);
+  const [isGifPickerOpen, setIsGifPickerOpen] = useState(false);
+  const [showEmojiBar, setShowEmojiBar] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const commentsTopRef = useRef<HTMLDivElement>(null);
@@ -186,9 +193,29 @@ export default function PostDetailPage({ id }: { id: string }) {
         await addComment(post.$id, currentText);
       }
       setReplyingTo(null);
+      setShowEmojiBar(false);
     } catch {
       setCommentText(currentText);
       toast({ variant: "destructive", title: "Comment Failed", description: "Could not post your comment. Please try again." });
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleSendGif = async (gif: VimoreGifItem) => {
+    if (!post || isSending) return;
+    triggerHaptic(20);
+    setIsSending(true);
+    const gifText = formatGifCommentText(gif);
+    try {
+      if (replyingTo) {
+        await addReply(post.$id, replyingTo.$id, gifText);
+      } else {
+        await addComment(post.$id, gifText);
+      }
+      setReplyingTo(null);
+    } catch {
+      toast({ variant: "destructive", title: "Comment Failed", description: "Could not post your GIF comment." });
     } finally {
       setIsSending(false);
     }
@@ -334,34 +361,81 @@ export default function PostDetailPage({ id }: { id: string }) {
                       </button>
                     </div>
                   )}
-                  <div className="relative group">
-                    <Input
-                      ref={inputRef}
-                      placeholder={
-                        replyingTo ? t('post_write_reply') : t('post_drop_vibe')
-                      }
-                      className="h-14 pl-6 pr-14 bg-secondary/40 border-none rounded-2xl focus-visible:ring-primary/20 text-sm font-medium shadow-inner transition-all focus-visible:bg-secondary/60"
-                      value={commentText}
-                      onChange={(e) => setCommentText(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && handleSend()}
-                    />
+                  {showEmojiBar && (
+                    <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-2xl bg-secondary/40 overflow-x-auto no-scrollbar">
+                      {QUICK_COMMENT_EMOJIS.map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={() => {
+                            setCommentText((prev) => `${prev}${emoji}`);
+                            inputRef.current?.focus();
+                          }}
+                          className="h-8 w-8 rounded-xl hover:bg-primary/10 flex items-center justify-center text-lg shrink-0 transition-transform active:scale-90"
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="relative flex items-center gap-2">
                     <Button
+                      type="button"
+                      variant="ghost"
                       size="icon"
+                      aria-label="Emoji"
+                      onClick={() => {
+                        triggerHaptic(5);
+                        setShowEmojiBar((prev) => !prev);
+                      }}
                       className={cn(
-                        "absolute right-2 top-1/2 -translate-y-1/2 h-10 w-10 rounded-xl transition-all",
-                        commentText.trim()
-                          ? "bg-primary text-white shadow-lg"
-                          : "bg-white/10 text-muted-foreground opacity-20"
+                        "h-11 w-10 rounded-2xl shrink-0",
+                        showEmojiBar ? "bg-primary/10 text-primary" : "bg-secondary/40 text-muted-foreground hover:text-primary"
                       )}
-                      disabled={!commentText.trim() || isSending}
-                      onClick={handleSend}
                     >
-                      {isSending ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Send className="h-4 w-4 fill-current" />
-                      )}
+                      <Smile className="h-5 w-5" />
                     </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        triggerHaptic(5);
+                        setIsGifPickerOpen(true);
+                      }}
+                      aria-label="Open GIF picker"
+                      className="h-11 px-3 rounded-2xl shrink-0 bg-secondary/40 text-xs font-black tracking-wider text-primary hover:bg-primary/10"
+                    >
+                      GIF
+                    </Button>
+                    <div className="relative flex-1 group">
+                      <Input
+                        ref={inputRef}
+                        placeholder={
+                          replyingTo ? t('post_write_reply') : t('post_drop_vibe')
+                        }
+                        className="h-14 pl-5 pr-14 bg-secondary/40 border-none rounded-2xl focus-visible:ring-primary/20 text-sm font-medium shadow-inner transition-all focus-visible:bg-secondary/60"
+                        value={commentText}
+                        onChange={(e) => setCommentText(e.target.value)}
+                        onKeyDown={(e) => e.key === "Enter" && handleSend()}
+                      />
+                      <Button
+                        size="icon"
+                        className={cn(
+                          "absolute right-2 top-1/2 -translate-y-1/2 h-10 w-10 rounded-xl transition-all",
+                          commentText.trim()
+                            ? "bg-primary text-white shadow-lg"
+                            : "bg-white/10 text-muted-foreground opacity-20"
+                        )}
+                        disabled={!commentText.trim() || isSending}
+                        onClick={handleSend}
+                      >
+                        {isSending ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Send className="h-4 w-4 fill-current" />
+                        )}
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -369,6 +443,12 @@ export default function PostDetailPage({ id }: { id: string }) {
           )}
         </main>
       </div>
+      <GifPickerSheet
+        open={isGifPickerOpen}
+        onOpenChange={setIsGifPickerOpen}
+        onSelect={handleSendGif}
+        title="Comment with a GIF"
+      />
     </div>
   );
 }

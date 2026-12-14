@@ -22,6 +22,156 @@ const GRADIENTS = [
   { id: "carbon",   label: "Carbon",   class: "bg-zinc-900" },
 ];
 
+const STORY_IMAGE_MAX_EDGE = 2000;
+const STORY_IMAGE_JPEG_QUALITY = 0.85;
+const HEIC_FALLBACK_MESSAGE =
+  "This is iPhone HEIC photo. Please screenshot it and upload screenshot";
+
+const HEIC_BRANDS = new Set([
+  "heic",
+  "heix",
+  "hevc",
+  "hevx",
+  "heim",
+  "heis",
+  "hevm",
+  "hevs",
+  "mif1",
+  "msf1",
+  "heif",
+]);
+
+class HeicConversionError extends Error {
+  constructor(message = HEIC_FALLBACK_MESSAGE) {
+    super(message);
+    this.name = "HeicConversionError";
+  }
+}
+
+type SniffedImageKind = "heic" | "gif" | "standard" | "ftyp_unknown" | "unknown";
+
+function readAscii4(bytes: Uint8Array, offset: number): string {
+  if (offset + 4 > bytes.length) return "";
+  return String.fromCharCode(
+    bytes[offset],
+    bytes[offset + 1],
+    bytes[offset + 2],
+    bytes[offset + 3]
+  );
+}
+
+async function sniffStoryImageKind(file: File): Promise<SniffedImageKind> {
+  const mime = (file.type || "").toLowerCase();
+  const name = (file.name || "").toLowerCase();
+
+  if (
+    mime === "image/heic" ||
+    mime === "image/heif" ||
+    mime === "image/heic-sequence" ||
+    mime === "image/heif-sequence" ||
+    name.endsWith(".heic") ||
+    name.endsWith(".heif")
+  ) {
+    return "heic";
+  }
+
+  try {
+    const header = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+    if (header.length >= 12) {
+      if (header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) {
+        return "standard";
+      }
+      if (
+        header[0] === 0x89 &&
+        header[1] === 0x50 &&
+        header[2] === 0x4e &&
+        header[3] === 0x47
+      ) {
+        return "standard";
+      }
+      if (readAscii4(header, 0) === "GIF8") {
+        return "gif";
+      }
+      if (readAscii4(header, 0) === "RIFF" && readAscii4(header, 8) === "WEBP") {
+        return "standard";
+      }
+      if (readAscii4(header, 4) === "ftyp") {
+        const majorBrand = readAscii4(header, 8).toLowerCase();
+        if (HEIC_BRANDS.has(majorBrand)) {
+          return "heic";
+        }
+        for (let offset = 16; offset + 4 <= header.length; offset += 4) {
+          const compat = readAscii4(header, offset).toLowerCase();
+          if (HEIC_BRANDS.has(compat)) {
+            return "heic";
+          }
+        }
+        if (majorBrand === "avif" || majorBrand === "avis") {
+          return "standard";
+        }
+        return "ftyp_unknown";
+      }
+    }
+  } catch {
+    // Fall back to MIME/extension checks below
+  }
+
+  if (mime === "image/gif" || name.endsWith(".gif")) {
+    return "gif";
+  }
+  if (mime.startsWith("image/")) {
+    return "standard";
+  }
+  return "unknown";
+}
+
+async function compressBlobToStoryJpeg(
+  blob: Blob,
+  baseName: string,
+  maxEdge = STORY_IMAGE_MAX_EDGE,
+  quality = STORY_IMAGE_JPEG_QUALITY
+): Promise<File> {
+  const tempUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Image decode failed"));
+      el.src = tempUrl;
+    });
+
+    const naturalW = img.naturalWidth || img.width;
+    const naturalH = img.naturalHeight || img.height;
+    if (!naturalW || !naturalH) {
+      throw new Error("Empty image dimensions");
+    }
+
+    const longest = Math.max(naturalW, naturalH);
+    const scale = longest > maxEdge ? maxEdge / longest : 1;
+    const width = Math.max(1, Math.round(naturalW * scale));
+    const height = Math.max(1, Math.round(naturalH * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("No 2d context");
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const outBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/jpeg", quality)
+    );
+    if (!outBlob) throw new Error("Canvas encoding failed");
+
+    return new File([outBlob], `${baseName}.jpg`, {
+      type: "image/jpeg",
+      lastModified: Date.now(),
+    });
+  } finally {
+    URL.revokeObjectURL(tempUrl);
+  }
+}
+
 export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const { addStory, triggerHaptic } = usePosts();
   const { toast } = useToast();
@@ -33,6 +183,7 @@ export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose
   const [selectedGradient, setSelectedGradient] = useState(GRADIENTS[0]);
   const [storyText, setStoryText] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isPreparingMedia, setIsPreparingMedia] = useState(false);
 
   const [mediaDuration, setMediaDuration] = useState<number>(5);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
@@ -40,49 +191,59 @@ export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
 
+  const convertHeicToStoryJpeg = async (file: File, baseName: string): Promise<File> => {
+    try {
+      const heic2anyModule = await import("heic2any");
+      const heic2any = heic2anyModule.default || heic2anyModule;
+      const converted = await heic2any({
+        blob: file,
+        toType: "image/jpeg",
+        quality: 0.92,
+      });
+      const jpgBlob = Array.isArray(converted) ? converted[0] : converted;
+      if (!jpgBlob) {
+        throw new HeicConversionError();
+      }
+      return await compressBlobToStoryJpeg(
+        jpgBlob,
+        baseName,
+        STORY_IMAGE_MAX_EDGE,
+        STORY_IMAGE_JPEG_QUALITY
+      );
+    } catch (err) {
+      if (err instanceof HeicConversionError) throw err;
+      throw new HeicConversionError();
+    }
+  };
+
   const prepareStoryImage = async (file: File): Promise<File> => {
-    const baseName = (file.name || 'story').replace(/\.[^.]+$/, '') || 'story';
-    if (file.type === 'image/gif') {
+    const baseName = (file.name || "story").replace(/\.[^.]+$/, "") || "story";
+    const kind = await sniffStoryImageKind(file);
+
+    if (kind === "gif") {
       const buf = await file.arrayBuffer();
-      return new File([buf], `${baseName}.gif`, { type: 'image/gif' });
+      return new File([buf], `${baseName}.gif`, { type: "image/gif" });
+    }
+
+    if (kind === "heic") {
+      return convertHeicToStoryJpeg(file, baseName);
     }
 
     try {
-      const tempUrl = URL.createObjectURL(file);
-      try {
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = reject;
-          el.src = tempUrl;
-        });
-        const maxEdge = 1600;
-        const longest = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
-        // Keep small already-lightweight images intact in RAM if <= 380 KB
-        if (file.size <= 380 * 1024 && longest <= maxEdge) {
-          const buf = await file.arrayBuffer();
-          return new File([buf], file.name || `${baseName}.jpg`, { type: file.type || 'image/jpeg' });
-        }
-        const scale = longest > maxEdge ? maxEdge / longest : 1;
-        const width = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
-        const height = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('No 2d context');
-        ctx.drawImage(img, 0, 0, width, height);
-        const blob = await new Promise<Blob | null>((resolve) =>
-          canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.86)
-        );
-        if (!blob) throw new Error('Canvas encoding failed');
-        return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
-      } finally {
-        URL.revokeObjectURL(tempUrl);
-      }
+      return await compressBlobToStoryJpeg(
+        file,
+        baseName,
+        STORY_IMAGE_MAX_EDGE,
+        STORY_IMAGE_JPEG_QUALITY
+      );
     } catch {
+      if (kind === "ftyp_unknown" || kind === "unknown") {
+        return convertHeicToStoryJpeg(file, baseName);
+      }
       const buf = await file.arrayBuffer();
-      return new File([buf], file.name || `${baseName}.jpg`, { type: file.type || 'image/jpeg' });
+      return new File([buf], file.name || `${baseName}.jpg`, {
+        type: file.type || "image/jpeg",
+      });
     }
   };
 
@@ -90,6 +251,7 @@ export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose
     const file = e.target.files?.[0];
     if (!file) return;
     triggerHaptic(10);
+    setIsPreparingMedia(true);
 
     try {
       let preparedFile = file;
@@ -131,13 +293,22 @@ export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose
       setPreviewUrl(URL.createObjectURL(preparedFile));
       setMediaType(type);
       setStep("confirm");
-    } catch {
-      toast({
-        variant: "destructive",
-        title: "Could not load media",
-        description: "Please select the photo or video again.",
-      });
+    } catch (err) {
+      if (err instanceof HeicConversionError) {
+        toast({
+          variant: "destructive",
+          title: "iPhone HEIC Photo",
+          description: HEIC_FALLBACK_MESSAGE,
+        });
+      } else {
+        toast({
+          variant: "destructive",
+          title: "Could not load media",
+          description: "Please select the photo or video again.",
+        });
+      }
     } finally {
+      setIsPreparingMedia(false);
       e.target.value = "";
     }
   };
@@ -157,6 +328,7 @@ export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose
         const { uploadLargeViaClient } = await import('@/lib/upload');
         finalFileId = await uploadLargeViaClient(selectedFile, BUCKET_STORIES, undefined, {
           onProgress: (pct) => setUploadProgress(Math.min(95, Math.round(pct * 95))),
+          skipImageOptimization: mediaType === "image",
         });
         finalImageUrl = getFileUrl(BUCKET_STORIES, finalFileId);
       }
@@ -193,6 +365,7 @@ export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose
     setMediaDuration(5);
     setStoryText("");
     setIsProcessing(false);
+    setIsPreparingMedia(false);
     setUploadProgress(0);
   };
 
@@ -237,20 +410,28 @@ export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose
               <div className="grid grid-cols-1 w-full gap-4">
                 <button
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex items-center gap-6 p-6 bg-zinc-900 border border-white/5 rounded-[2rem] hover:bg-zinc-800 transition-all group"
+                  disabled={isPreparingMedia}
+                  className="flex items-center gap-6 p-6 bg-zinc-900 border border-white/5 rounded-[2rem] hover:bg-zinc-800 transition-all group disabled:opacity-60"
                 >
                   <div className="h-14 w-14 rounded-2xl bg-green-500/10 flex items-center justify-center text-green-500 group-hover:scale-110 transition-transform">
-                    <ImageIcon className="h-7 w-7" />
+                    {isPreparingMedia ? (
+                      <Loader2 className="h-7 w-7 animate-spin" />
+                    ) : (
+                      <ImageIcon className="h-7 w-7" />
+                    )}
                   </div>
                   <div className="text-left">
-                    <p className="text-lg font-bold text-white">Photo</p>
-                    <p className="text-xs text-zinc-500">Uploads at original size & ratio</p>
+                    <p className="text-lg font-bold text-white">
+                      {isPreparingMedia ? "Preparing Photo..." : "Photo"}
+                    </p>
+                    <p className="text-xs text-zinc-500">Supports JPG, PNG, WebP &amp; iPhone HEIC</p>
                   </div>
                 </button>
 
                 <button
                   onClick={() => videoInputRef.current?.click()}
-                  className="flex items-center gap-6 p-6 bg-zinc-900 border border-white/5 rounded-[2rem] hover:bg-zinc-800 transition-all group"
+                  disabled={isPreparingMedia}
+                  className="flex items-center gap-6 p-6 bg-zinc-900 border border-white/5 rounded-[2rem] hover:bg-zinc-800 transition-all group disabled:opacity-60"
                 >
                   <div className="h-14 w-14 rounded-2xl bg-red-500/10 flex items-center justify-center text-red-500 group-hover:scale-110 transition-transform">
                     <Clapperboard className="h-7 w-7" />
@@ -263,7 +444,8 @@ export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose
 
                 <button
                   onClick={() => setStep("text")}
-                  className="flex items-center gap-6 p-6 bg-zinc-900 border border-white/5 rounded-[2rem] hover:bg-zinc-800 transition-all group"
+                  disabled={isPreparingMedia}
+                  className="flex items-center gap-6 p-6 bg-zinc-900 border border-white/5 rounded-[2rem] hover:bg-zinc-800 transition-all group disabled:opacity-60"
                 >
                   <div className="h-14 w-14 rounded-2xl bg-primary/10 flex items-center justify-center text-primary group-hover:scale-110 transition-transform">
                     <Type className="h-7 w-7" />
@@ -274,8 +456,20 @@ export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose
                   </div>
                 </button>
               </div>
-              <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={e => handleMediaUpload(e, "image")} />
-              <input type="file" ref={videoInputRef} className="hidden" accept="video/*" onChange={e => handleMediaUpload(e, "video")} />
+              <input
+                type="file"
+                ref={fileInputRef}
+                className="hidden"
+                accept="image/*,.heic,.heif,image/heic,image/heif,*/*"
+                onChange={e => handleMediaUpload(e, "image")}
+              />
+              <input
+                type="file"
+                ref={videoInputRef}
+                className="hidden"
+                accept="video/*"
+                onChange={e => handleMediaUpload(e, "video")}
+              />
             </div>
           )}
 
@@ -284,6 +478,10 @@ export function CreateStoryModal({ isOpen, onClose }: { isOpen: boolean; onClose
             <div className={cn("flex-1 flex flex-col items-center justify-center relative p-8 transition-all duration-500", selectedGradient.class)}>
               <textarea
                 autoFocus
+                autoCorrect="on"
+                autoComplete="on"
+                autoCapitalize="sentences"
+                spellCheck={true}
                 placeholder="Start typing..."
                 className="w-full bg-transparent border-none focus:ring-0 text-4xl text-center font-black italic uppercase text-white placeholder:text-white/30 resize-none"
                 value={storyText}

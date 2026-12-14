@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { MainNav } from "@/components/layout/main-nav";
 import { RightSidebar } from "@/components/layout/right-sidebar";
 import { PostCard } from "@/components/post/post-card";
@@ -38,6 +38,7 @@ import {
   Film,
   Ban,
   Radio,
+  WifiOff,
 } from "lucide-react";
 import { UserListings } from "@/components/marketplace/UserListings";
 import Link from "next/link";
@@ -92,6 +93,7 @@ export default function UserProfilePage({ username }: { username: string }) {
   const [isLoadingProfilePosts, setIsLoadingProfilePosts] = useState(false);
   const [profileCursor, setProfileCursor] = useState<string | null>(null);
   const [hasMoreProfilePosts, setHasMoreProfilePosts] = useState(true);
+  const [profilePostsError, setProfilePostsError] = useState<string | null>(null);
   const profileLoadMoreRef = useRef<HTMLDivElement>(null);
   const isLoadingProfilePostsRef = useRef(false);
 
@@ -190,9 +192,14 @@ export default function UserProfilePage({ username }: { username: string }) {
     setProfilePosts([]);
     setProfileCursor(null);
     setHasMoreProfilePosts(true);
+    setProfilePostsError(null);
     setIsLoadingProfilePosts(true);
     isLoadingProfilePostsRef.current = true;
-    fetchProfilePosts(displayUser.$id, null).then(({ posts, cursor, hasMore }) => {
+    fetchProfilePosts(displayUser.$id, null).then(({ posts, cursor, hasMore, error }) => {
+      if (error) {
+        setProfilePostsError(error);
+        return;
+      }
       setProfilePosts(posts);
       setProfileCursor(cursor);
       setHasMoreProfilePosts(hasMore);
@@ -202,29 +209,42 @@ export default function UserProfilePage({ username }: { username: string }) {
     });
   }, [displayUser?.$id, fetchProfilePosts]);
 
+  const loadMoreProfilePosts = useCallback(() => {
+    if (!hasMoreProfilePosts || isLoadingProfilePostsRef.current || !displayUser?.$id || !profileCursor) return;
+    isLoadingProfilePostsRef.current = true;
+    setIsLoadingProfilePosts(true);
+    setProfilePostsError(null);
+    fetchProfilePosts(displayUser.$id, profileCursor).then(({ posts, cursor, hasMore, error }) => {
+      if (error) {
+        setProfilePostsError(error);
+        return;
+      }
+      setProfilePosts(prev => {
+        const existingIds = new Set(prev.map(p => p.$id));
+        const uniqueNew = posts.filter(p => !existingIds.has(p.$id));
+        return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
+      });
+      if (cursor) setProfileCursor(cursor);
+      setHasMoreProfilePosts(hasMore);
+    }).catch(() => {
+      setProfilePostsError('No connection');
+    }).finally(() => {
+      setIsLoadingProfilePosts(false);
+      isLoadingProfilePostsRef.current = false;
+    });
+  }, [hasMoreProfilePosts, displayUser?.$id, profileCursor, fetchProfilePosts]);
+
   useEffect(() => {
     const el = profileLoadMoreRef.current;
-    if (!el) return;
+    if (!el || !hasMoreProfilePosts) return;
     const observer = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting && hasMoreProfilePosts && !isLoadingProfilePostsRef.current && displayUser?.$id) {
-        isLoadingProfilePostsRef.current = true;
-        setIsLoadingProfilePosts(true);
-        fetchProfilePosts(displayUser.$id, profileCursor).then(({ posts, cursor, hasMore }) => {
-          setProfilePosts(prev => {
-            const existingIds = new Set(prev.map(p => p.$id));
-            return [...prev, ...posts.filter(p => !existingIds.has(p.$id))];
-          });
-          setProfileCursor(cursor);
-          setHasMoreProfilePosts(hasMore);
-        }).finally(() => {
-          setIsLoadingProfilePosts(false);
-          isLoadingProfilePostsRef.current = false;
-        });
+      if (entries[0].isIntersecting && hasMoreProfilePosts && !isLoadingProfilePostsRef.current && !profilePostsError) {
+        loadMoreProfilePosts();
       }
-    }, { threshold: 0.1, rootMargin: '300px' });
+    }, { threshold: 0.01, rootMargin: '150px' });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [profilePosts, hasMoreProfilePosts, profileCursor, displayUser?.$id, fetchProfilePosts]);
+  }, [profilePosts.length, hasMoreProfilePosts, profilePostsError, loadMoreProfilePosts]);
 
   useEffect(() => {
     if (!displayUser?.$id) return;
@@ -517,24 +537,50 @@ export default function UserProfilePage({ username }: { username: string }) {
                       </div>
                     </div>
                   ))
+                ) : profilePosts.length === 0 && profilePostsError ? (
+                  <div className="py-20 text-center flex flex-col items-center gap-2 text-amber-600 dark:text-amber-400">
+                    <WifiOff className="h-6 w-6" />
+                    <p className="font-bold text-sm">No connection</p>
+                  </div>
                 ) : profilePosts.length === 0 ? (
                   <div className="py-20 text-center text-muted-foreground">
                     <p className="font-bold">No posts yet</p>
                   </div>
                 ) : (
                   <>
-                    {profilePosts.map(post => <PostCard key={post.$id} {...post} />)}
-                    <div ref={profileLoadMoreRef} className="h-4" />
+                    {profilePosts.map((post, idx) => (
+                      <div
+                        key={post.$id}
+                        ref={idx === Math.max(0, profilePosts.length - 2) && hasMoreProfilePosts ? profileLoadMoreRef : undefined}
+                      >
+                        <PostCard {...post} />
+                      </div>
+                    ))}
                     {isLoadingProfilePosts && (
-                      Array.from({ length: 2 }).map((_, i) => (
-                        <div key={`skeleton-more-${i}`} className="rounded-2xl overflow-hidden bg-secondary/20 animate-pulse">
-                          <div className="aspect-[4/5] bg-secondary/30 w-full" />
-                          <div className="p-4 space-y-2">
-                            <div className="h-3 bg-secondary/30 rounded-full w-3/4" />
-                            <div className="h-3 bg-secondary/30 rounded-full w-1/2" />
-                          </div>
+                      <div className="py-5 flex items-center justify-center gap-2 text-muted-foreground">
+                        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                        <span className="text-xs font-bold">Loading more...</span>
+                      </div>
+                    )}
+                    {!isLoadingProfilePosts && profilePostsError && (
+                      <div className="py-5 flex flex-col items-center justify-center gap-1.5 text-center">
+                        <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+                          <WifiOff className="h-4 w-4" />
+                          <span className="text-xs font-bold">No connection</span>
                         </div>
-                      ))
+                        <button
+                          type="button"
+                          onClick={() => loadMoreProfilePosts()}
+                          className="text-[11px] font-bold text-primary hover:underline"
+                        >
+                          Tap to retry
+                        </button>
+                      </div>
+                    )}
+                    {!isLoadingProfilePosts && !hasMoreProfilePosts && !profilePostsError && (
+                      <div className="py-4 text-center text-xs font-bold text-muted-foreground/60">
+                        No more posts
+                      </div>
                     )}
                   </>
                 )}
@@ -637,6 +683,10 @@ export default function UserProfilePage({ username }: { username: string }) {
           <div className="space-y-4 pt-2">
             <textarea
               className="w-full rounded-2xl bg-secondary/30 border border-border p-4 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-primary/30 placeholder:text-muted-foreground/50 min-h-[120px]"
+              autoCorrect="on"
+              autoComplete="on"
+              autoCapitalize="sentences"
+              spellCheck={true}
               placeholder={`Say something to ${displayUser?.name}...`}
               value={msgText}
               onChange={e => setMsgText(e.target.value)}

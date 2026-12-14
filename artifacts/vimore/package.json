@@ -58,6 +58,7 @@
     "drizzle-zod": "^0.8.3",
     "embla-carousel-react": "^8.6.0",
     "firebase-admin": "^14.3.0",
+    "heic2any": "^0.0.4",
     "jsqr": "^1.4.0",
     "link-preview-js": "^4.0.4",
     "livekit-client": "^2.22.3",

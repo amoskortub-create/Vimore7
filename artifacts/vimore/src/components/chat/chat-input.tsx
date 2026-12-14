@@ -27,9 +27,13 @@ import {
   pickVoiceRecorderMimeType,
   setNativeVoiceCaptureMode,
 } from "@/lib/voice-audio";
+import { GifPickerSheet } from "@/components/shared/gif-picker-sheet";
+import { recordRecentGif, type VimoreGifItem } from "@/lib/vimore-gifs";
+
+const QUICK_CHAT_EMOJIS = ["😂", "🔥", "❤️", "😍", "👏", "👍", "🙏", "🎉", "🇱🇷", "💯"];
 
 interface ChatInputProps {
-  onSend: (text: string, options?: { isViewOnce?: boolean; isWorkspace?: boolean; mediaUrl?: string; mediaType?: 'photo' | 'video' | 'voice'; duration?: string; file?: File }) => void;
+  onSend: (text: string, options?: { isViewOnce?: boolean; isWorkspace?: boolean; mediaUrl?: string; mediaType?: 'photo' | 'video' | 'voice' | 'gif'; duration?: string; file?: File; gifName?: string }) => void;
   onTyping?: () => void;
   onStopTyping?: () => void;
 }
@@ -48,6 +52,8 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [micPermission, setMicPermission] = useState<'unknown' | 'granted' | 'denied'>('unknown');
+  const [isGifOpen, setIsGifOpen] = useState(false);
+  const [showEmojiBar, setShowEmojiBar] = useState(false);
 
   const { settings, triggerHaptic } = usePosts();
   const { toast } = useToast();
@@ -88,7 +94,22 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
     onSend(text, { isViewOnce: isViewOnceEnabled });
     setText("");
     setIsViewOnceEnabled(false);
+    setShowEmojiBar(false);
     inputRef.current?.focus();
+  };
+
+  const handleSelectGif = (gif: VimoreGifItem) => {
+    triggerHaptic(15);
+    recordRecentGif(gif);
+    onStopTyping?.();
+    onSend("", {
+      isViewOnce: isViewOnceEnabled,
+      mediaUrl: gif.file_url,
+      mediaType: 'gif',
+      gifName: gif.name,
+    });
+    setIsViewOnceEnabled(false);
+    setShowEmojiBar(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -366,9 +387,54 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
           </div>
         </div>
 
+        {showEmojiBar && (
+          <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-2xl bg-secondary/40 overflow-x-auto no-scrollbar">
+            {QUICK_CHAT_EMOJIS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => {
+                  setText((prev) => `${prev}${emoji}`);
+                  inputRef.current?.focus();
+                }}
+                className="h-8 w-8 rounded-xl hover:bg-primary/10 flex items-center justify-center text-lg shrink-0 transition-transform active:scale-90"
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="flex items-center gap-2 sm:gap-4">
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="icon" className="rounded-full h-10 w-10 text-muted-foreground hover:text-primary"><Smile className="h-6 w-6" /></Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Emoji"
+              onClick={() => {
+                triggerHaptic(5);
+                setShowEmojiBar((prev) => !prev);
+              }}
+              className={cn(
+                "rounded-full h-10 w-10",
+                showEmojiBar ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-primary"
+              )}
+            >
+              <Smile className="h-6 w-6" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label="Open GIF picker"
+              onClick={() => {
+                triggerHaptic(5);
+                setIsGifOpen(true);
+              }}
+              className="rounded-xl h-9 px-2.5 bg-secondary/50 text-xs font-black tracking-wider text-primary hover:bg-primary/10"
+            >
+              GIF
+            </Button>
             <Button variant="ghost" size="icon" className="rounded-full h-10 w-10 text-muted-foreground hover:text-primary" onClick={() => handleMediaTrigger("video/*")}><VideoIcon className="h-6 w-6" /></Button>
           </div>
 
@@ -414,6 +480,13 @@ export function ChatInput({ onSend, onTyping, onStopTyping }: ChatInputProps) {
           </div>
         </div>
       </div>
+      <GifPickerSheet
+        open={isGifOpen}
+        onOpenChange={setIsGifOpen}
+        onSelect={handleSelectGif}
+        showRecent={true}
+        title="Send GIF"
+      />
     </footer>
   );
 }

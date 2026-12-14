@@ -18,15 +18,10 @@ import { firePush } from '@/lib/push-fire';
 import { CREDIT_PRICES } from '@/lib/credit-pricing';
 import { safeJson, safeJsonParse } from '@/lib/utils';
 import { adaptiveFeedPageSize, getCurrentNetworkTier } from '@/lib/adaptive-media';
+import { hasFreshPresence } from '@/lib/presence';
+import { triggerPostGiftFloat } from '@/components/post/post-gift-float-overlay';
 
-const PRESENCE_TTL_MS = 90_000;
 const SESSION_REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000;
-
-function hasFreshPresence(isOnline: unknown, lastSeenAt: unknown): boolean {
-  if (!isOnline || typeof lastSeenAt !== 'string') return false;
-  const lastSeenMs = Date.parse(lastSeenAt);
-  return Number.isFinite(lastSeenMs) && Date.now() - lastSeenMs <= PRESENCE_TTL_MS;
-}
 
 function isSessionExpiredError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
@@ -233,7 +228,7 @@ export interface ChatMessage {
   text?: string;
   time: string;
   status: "sent" | "delivered" | "read";
-  type: "text" | "photo" | "video" | "link" | "voice" | "tag" | "workspace" | "post";
+  type: "text" | "photo" | "video" | "link" | "voice" | "tag" | "workspace" | "post" | "gif";
   mediaId?: string;
   mediaUrl?: string;
   voiceDuration?: string;
@@ -256,6 +251,7 @@ interface PostContextType {
   posts: Post[];
   hasMoreFeed: boolean;
   isFeedLoading: boolean;
+  feedLoadError: string | null;
   loadMoreFeed: () => Promise<void>;
   appendRealtimePost: (document: any) => Promise<void>;
   activeComments: PostComment[];
@@ -287,6 +283,7 @@ interface PostContextType {
   isSearchOpen: boolean;
   isGiftHubOpen: boolean;
   targetUserForGift: User | null;
+  liveGiftContext: { liveId: string; onSuccess?: (result: any) => void } | null;
   activeCommentPostId: string | null;
   settings: AppSettings;
   stories: any[];
@@ -435,8 +432,8 @@ interface PostContextType {
   chatReadReceipts: Record<string, string>;
   clusterMemberReceipts: Record<string, Record<string, string>>;
   chatUnreadCounts: Record<string, number>;
-  fetchProfilePosts: (userId: string, cursor?: string | null) => Promise<{ posts: Post[]; cursor: string | null; hasMore: boolean }>;
-  fetchReels: (params: { phase: 'connections' | 'global'; connIds: string[]; connCursor: string | null; globalCursor: string | null; excludeIds?: string[] }) => Promise<{ posts: Post[]; phase: 'connections' | 'global'; connCursor: string | null; globalCursor: string | null; hasMore: boolean }>;
+  fetchProfilePosts: (userId: string, cursor?: string | null) => Promise<{ posts: Post[]; cursor: string | null; hasMore: boolean; error?: string }>;
+  fetchReels: (params: { phase?: 'connections' | 'global'; connIds?: string[]; connCursor?: string | null; globalCursor: string | null; limit?: number; excludeIds?: string[] }) => Promise<{ posts: Post[]; phase: 'connections' | 'global'; connCursor: string | null; globalCursor: string | null; hasMore: boolean; error?: string }>;
   updateConnectionPresence: (userId: string, isOnline: boolean, lastSeenAt: string | null) => void;
   onlineUserIds: Set<string>;
   updateUserOnlineStatus: (userId: string, isOnline: boolean) => void;
@@ -637,6 +634,7 @@ function mapDocToComment(doc: Models.Document): PostComment {
 }
 
 function getChatMessagePreview(message: Partial<ChatMessage> & { type?: string }): string {
+  if (message.type === 'gif') return '🎞 GIF';
   if (message.text) return message.text;
   if (message.type === 'photo') return '📷 Photo';
   if (message.type === 'video') return '🎥 Video';
@@ -747,6 +745,10 @@ export function PostProvider({ children }: { children: ReactNode }) {
   const [posts, setPostsState] = useState<Post[]>([]);
   const [hasMoreFeed, setHasMoreFeed] = useState(true);
   const [isFeedLoading, setIsFeedLoading] = useState(false);
+  const [feedLoadError, setFeedLoadError] = useState<string | null>(null);
+  const isFeedLoadingRef = useRef(false);
+  const hasMoreFeedRef = useRef(true);
+  const lastFeedPostIdRef = useRef<string | null>(null);
   const feedHasLoadedRef = useRef(false);
   const fetchedFeedIdsRef = useRef<Set<string>>(new Set());
   const fetchedReelIdsRef = useRef<Set<string>>(new Set());
@@ -909,100 +911,72 @@ export function PostProvider({ children }: { children: ReactNode }) {
     return [];
   }, []);
 
-  const loadFeed = useCallback(async (explicitUserId?: string) => {
-    const netTier = getCurrentNetworkTier();
-    const PAGE = adaptiveFeedPageSize(netTier);
+  const loadFeed = useCallback(async (_explicitUserId?: string) => {
+    const HOME_PAGE_SIZE = 10;
     feedHasLoadedRef.current = false;
     fetchedFeedIdsRef.current = new Set();
-    totalConnPostsRef.current = undefined;
-    totalGlobalPostsRef.current = undefined;
+    lastFeedPostIdRef.current = null;
+    hasMoreFeedRef.current = true;
     setHasMoreFeed(true);
+    setFeedLoadError(null);
     try {
-      const uid = explicitUserId || currentUserRef.current?.$id || (offlineCache.getUser() as User | null)?.$id || '';
-      const connIds = await resolveFollowingIds(uid);
-      const excludeIds = new Set<string>();
-      const targetConnCount = connIds.length > 0 ? Math.round(PAGE * 0.8) : 0; // 80% following
-
-      // Fetch random following regular posts, random global posts, and random active boosted posts in parallel
-      const [connRes, globalRes, boostedRes] = await Promise.all([
-        connIds.length > 0
-          ? fetchRandomPostDocs([Query.equal('user_id', connIds)], targetConnCount, excludeIds)
-          : Promise.resolve({ docs: [] as any[], total: 0 }),
-        fetchRandomPostDocs([], PAGE, excludeIds),
+      const [regularRes, boostedRes] = await Promise.all([
+        databases.listDocuments(DATABASE_ID, COL.POSTS, [
+          Query.orderDesc('$createdAt'),
+          Query.limit(HOME_PAGE_SIZE),
+        ]),
         databases.listDocuments(DATABASE_ID, COL.POSTS, [
           Query.equal('is_boosted', true),
-          Query.limit(netTier === 'lite' ? 6 : 12),
+          Query.limit(6),
         ]).catch(() => ({ documents: [] as any[] })),
       ]);
 
-      totalConnPostsRef.current = connRes.total;
-      totalGlobalPostsRef.current = globalRes.total;
+      const regularDocs = regularRes.documents || [];
+      lastFeedPostIdRef.current = regularDocs.length > 0 ? regularDocs[regularDocs.length - 1].$id : null;
+      const moreAvailable = regularDocs.length === HOME_PAGE_SIZE;
+      hasMoreFeedRef.current = moreAvailable;
+      setHasMoreFeed(moreAvailable);
 
-      const selectedDocs: any[] = [];
-      let ownRegularIncluded = 0;
-      const MAX_OWN_REGULAR_POSTS = 2;
+      const loadedIds = new Set<string>();
+      regularDocs.forEach((doc: any) => loadedIds.add(doc.$id));
 
-      const tryPushDoc = (doc: any) => {
-        if (excludeIds.has(doc.$id)) return;
-        const isBoostedDoc = Boolean(doc.is_boosted) && (!doc.boost_expiry || new Date(doc.boost_expiry).getTime() > Date.now());
-        const isOwnDoc = Boolean(uid) && doc.user_id === uid;
-        // Don't flood home feed with user's own non-boosted posts
-        if (!isBoostedDoc && isOwnDoc) {
-          if (ownRegularIncluded >= MAX_OWN_REGULAR_POSTS) return;
-          ownRegularIncluded++;
-        }
-        excludeIds.add(doc.$id);
-        selectedDocs.push(doc);
-      };
-
-      // Add up to 80% following regular posts first, then 20%+ global discovery posts
-      for (const doc of connRes.docs) {
-        if (!doc.is_boosted) tryPushDoc(doc);
-      }
-
-      const remainingRegularTarget = Math.max(PAGE - selectedDocs.length, Math.round(PAGE * 0.2));
-      let addedGlobal = 0;
-      const connSet = new Set(connIds);
-      const nonFollowingGlobal = globalRes.docs.filter((d: any) => !connSet.has(d.user_id) && !d.is_boosted);
-      const fallbackGlobal = globalRes.docs.filter((d: any) => !d.is_boosted);
-
-      for (const doc of [...nonFollowingGlobal, ...fallbackGlobal]) {
-        if (addedGlobal >= remainingRegularTarget && selectedDocs.length >= PAGE) break;
-        const before = selectedDocs.length;
-        tryPushDoc(doc);
-        if (selectedDocs.length > before) addedGlobal++;
-      }
-
-      // Include active boosted posts so ads/boosted posts render at random positions independently
-      for (const doc of shuffleDocuments(boostedRes.documents)) {
+      const extraBoostedDocs: any[] = [];
+      for (const doc of shuffleDocuments(boostedRes.documents || [])) {
         const activeBoost = Boolean(doc.is_boosted) && (!doc.boost_expiry || new Date(doc.boost_expiry).getTime() > Date.now());
-        if (activeBoost && !excludeIds.has(doc.$id)) {
-          excludeIds.add(doc.$id);
-          selectedDocs.push(doc);
+        if (activeBoost && !loadedIds.has(doc.$id)) {
+          loadedIds.add(doc.$id);
+          extraBoostedDocs.push(doc);
         }
       }
 
-      fetchedFeedIdsRef.current = excludeIds;
-      setHasMoreFeed((totalGlobalPostsRef.current || 0) > excludeIds.size);
+      fetchedFeedIdsRef.current = loadedIds;
 
-      const mapped = await withAuthors(shuffleDocuments(selectedDocs));
-      const loadedIds = new Set(mapped.map(post => post.$id));
-      const nextPosts = [...mapped];
+      const [mappedRegular, mappedExtraBoosted] = await Promise.all([
+        withAuthors(regularDocs),
+        extraBoostedDocs.length > 0 ? withAuthors(extraBoostedDocs) : Promise.resolve([] as Post[]),
+      ]);
+
+      const nextPosts: Post[] = [
+        ...mappedRegular,
+        ...mappedExtraBoosted.map((p) => ({ ...p, isExtraBoost: true } as Post & { isExtraBoost?: boolean })),
+      ];
+      const finalIds = new Set(nextPosts.map(p => p.$id));
       for (const post of pendingRealtimePostsRef.current.values()) {
-        if (!loadedIds.has(post.$id)) {
-          loadedIds.add(post.$id);
-          nextPosts.push(post);
+        if (!finalIds.has(post.$id)) {
+          finalIds.add(post.$id);
+          nextPosts.unshift(post);
         }
       }
       pendingRealtimePostsRef.current.clear();
       feedHasLoadedRef.current = true;
       setPostsState(nextPosts);
-      offlineCache.savePosts(nextPosts);
+      offlineCache.savePosts(mappedRegular);
       if (typeof navigator === 'undefined' || navigator.onLine !== false) {
         setIsOffline(false);
       }
     } catch (err) {
       logAppwriteError('loadFeed', err);
+      setFeedLoadError('No connection');
       const cachedPosts = offlineCache.getPosts() as any[];
       const loadedIds = new Set(cachedPosts.map((post: any) => post.$id));
       const nextPosts = [...cachedPosts];
@@ -1017,63 +991,70 @@ export function PostProvider({ children }: { children: ReactNode }) {
     } finally {
       feedHasLoadedRef.current = true;
     }
-  }, [resolveFollowingIds, withAuthors]);
+  }, [withAuthors]);
 
   const loadMoreFeed = useCallback(async () => {
-    if (isFeedLoading) return;
-    setIsFeedLoading(true);
-    try {
-      const PAGE = adaptiveFeedPageSize();
-      const uid = currentUserRef.current?.$id || '';
-      const connIds = await resolveFollowingIds(uid);
-      const excludeIds = new Set(fetchedFeedIdsRef.current);
-      const targetConnCount = connIds.length > 0 ? Math.round(PAGE * 0.8) : 0;
+    if (isFeedLoadingRef.current || !hasMoreFeedRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setFeedLoadError('No connection');
+      setIsOffline(true);
+      return;
+    }
 
-      const [connRes, globalRes] = await Promise.all([
-        connIds.length > 0
-          ? fetchRandomPostDocs([Query.equal('user_id', connIds)], targetConnCount, excludeIds, totalConnPostsRef.current)
-          : Promise.resolve({ docs: [] as any[], total: 0 }),
-        fetchRandomPostDocs([], PAGE, excludeIds, totalGlobalPostsRef.current),
+    const cursorId = lastFeedPostIdRef.current;
+    if (!cursorId) {
+      isFeedLoadingRef.current = true;
+      setIsFeedLoading(true);
+      setFeedLoadError(null);
+      try {
+        await loadFeed();
+      } finally {
+        isFeedLoadingRef.current = false;
+        setIsFeedLoading(false);
+      }
+      return;
+    }
+
+    const HOME_PAGE_SIZE = 10;
+    isFeedLoadingRef.current = true;
+    setIsFeedLoading(true);
+    setFeedLoadError(null);
+    try {
+      const res = await databases.listDocuments(DATABASE_ID, COL.POSTS, [
+        Query.orderDesc('$createdAt'),
+        Query.cursorAfter(cursorId),
+        Query.limit(HOME_PAGE_SIZE),
       ]);
 
-      totalConnPostsRef.current = connRes.total;
-      totalGlobalPostsRef.current = globalRes.total;
-
-      const batchDocs: any[] = [];
-      let ownCount = 0;
-      const pushBatchDoc = (doc: any) => {
-        if (excludeIds.has(doc.$id)) return;
-        const isBoostedDoc = Boolean(doc.is_boosted) && (!doc.boost_expiry || new Date(doc.boost_expiry).getTime() > Date.now());
-        if (!isBoostedDoc && uid && doc.user_id === uid) {
-          if (ownCount >= 1) return;
-          ownCount++;
-        }
-        excludeIds.add(doc.$id);
-        batchDocs.push(doc);
-      };
-
-      for (const doc of connRes.docs) pushBatchDoc(doc);
-      for (const doc of globalRes.docs) {
-        if (batchDocs.length >= PAGE) break;
-        pushBatchDoc(doc);
+      const docs = res.documents || [];
+      if (docs.length === 0) {
+        hasMoreFeedRef.current = false;
+        setHasMoreFeed(false);
+        return;
       }
 
-      fetchedFeedIdsRef.current = excludeIds;
-      setHasMoreFeed(batchDocs.length > 0 && (totalGlobalPostsRef.current || 0) > excludeIds.size);
+      lastFeedPostIdRef.current = docs[docs.length - 1].$id;
+      const moreAvailable = docs.length === HOME_PAGE_SIZE;
+      hasMoreFeedRef.current = moreAvailable;
+      setHasMoreFeed(moreAvailable);
 
-      if (batchDocs.length > 0) {
-        const mapped = (await withAuthors(shuffleDocuments(batchDocs))).map(post => ({ ...post, isFeedAppend: true }));
-        setPostsState(prev => {
-          const existingIds = new Set(prev.map(p => p.$id));
-          return [...prev, ...mapped.filter(p => !existingIds.has(p.$id))];
-        });
-      }
+      const mapped = await withAuthors(docs);
+      setPostsState(prev => {
+        const existingIds = new Set(prev.map(p => p.$id));
+        const uniqueNew = mapped
+          .filter(p => !existingIds.has(p.$id))
+          .map(post => ({ ...post, isFeedAppend: true }));
+        if (uniqueNew.length === 0) return prev;
+        return [...prev, ...uniqueNew];
+      });
     } catch (err) {
       logAppwriteError('loadMoreFeed', err);
+      setFeedLoadError('No connection');
     } finally {
+      isFeedLoadingRef.current = false;
       setIsFeedLoading(false);
     }
-  }, [isFeedLoading, resolveFollowingIds, withAuthors]);
+  }, [loadFeed, withAuthors]);
 
   const appendRealtimePost = useCallback(async (document: any) => {
     if (!document?.$id || typeof document.user_id !== 'string') return;
@@ -1331,7 +1312,9 @@ export function PostProvider({ children }: { children: ReactNode }) {
       }
     } catch {
       const cachedConns = offlineCache.getConnections() as any[];
-      if (cachedConns.length > 0) setConnectionsState(cachedConns);
+      if (cachedConns.length > 0) {
+        setConnectionsState(cachedConns.map(c => ({ ...c, isOnline: false })));
+      }
     }
   }, []);
 
@@ -1621,6 +1604,9 @@ export function PostProvider({ children }: { children: ReactNode }) {
           ? doc.media_url
           : undefined;
         const mediaId = doc.media_id || legacyMediaId;
+        if (doc.type === 'gif' && doc.media_url && typeof window !== 'undefined') {
+          import('@/lib/offline-cache').then(({ cacheGifOffline }) => cacheGifOffline(doc.media_url)).catch(() => {});
+        }
         return {
           $id: doc.$id,
           sender: doc.sender_id === userId ? 'me' : 'them',
@@ -3271,6 +3257,10 @@ export function PostProvider({ children }: { children: ReactNode }) {
         applyPostCountUpdate(postId, { comments: nextComments });
       }
       if (commentedPost && commentedPost.user.$id !== currentUser.$id) {
+        const isGifComment = text.trim().startsWith('[[gif:') || /^https:\/\/drive\.google\.com\/uc\?export=view&id=/i.test(text.trim());
+        const previewSnippet = isGifComment
+          ? `${currentUser.name || '@' + currentUser.username} commented with a GIF`
+          : `${currentUser.name || '@' + currentUser.username} commented: "${text.slice(0, 80)}${text.length > 80 ? '...' : ''}"`;
         databases.createDocument(DATABASE_ID, COL.NOTIFICATIONS, ID.unique(), {
           user_id: commentedPost.user.$id,
           from_user_id: currentUser.$id,
@@ -3278,8 +3268,10 @@ export function PostProvider({ children }: { children: ReactNode }) {
           from_user_avatar: currentUser.avatar || '',
           type: 'POST',
           title: 'New Comment',
-          content: `${currentUser.name || '@' + currentUser.username} commented: "${text.slice(0, 80)}${text.length > 80 ? '...' : ''}"`,
-          message: `${currentUser.name || '@' + currentUser.username} commented on your post`,
+          content: previewSnippet,
+          message: isGifComment
+            ? `${currentUser.name || '@' + currentUser.username} commented with a GIF on your post`
+            : `${currentUser.name || '@' + currentUser.username} commented on your post`,
           post_id: postId,
           is_read: false,
         }).catch(() => {});
@@ -3887,6 +3879,16 @@ export function PostProvider({ children }: { children: ReactNode }) {
     }
     if (liveGiftContext?.onSuccess) {
       liveGiftContext.onSuccess(data);
+    } else {
+      const metaObj = itemMeta && typeof itemMeta === 'object' ? itemMeta : undefined;
+      triggerPostGiftFloat({
+        giftId: metaObj?.itemId,
+        giftName: metaObj?.itemName || (itemMeta === 'DIAMOND' ? 'Diamond' : itemMeta === 'GOLD' ? 'Crown' : 'Gift'),
+        giftEmoji: metaObj?.giftEmoji,
+        senderName: currentUser.name,
+        recipientUsername: targetUserForGift.username,
+        creditCost: cost,
+      });
     }
     toast({
       title: "Gift sent!",
@@ -3943,120 +3945,90 @@ export function PostProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const fetchProfilePosts = useCallback(async (userId: string, cursor?: string | null): Promise<{ posts: Post[]; cursor: string | null; hasMore: boolean }> => {
+  const fetchProfilePosts = useCallback(async (userId: string, cursor?: string | null): Promise<{ posts: Post[]; cursor: string | null; hasMore: boolean; error?: string }> => {
+    const PROFILE_PAGE_SIZE = 10;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { posts: [], cursor: cursor ?? null, hasMore: true, error: 'No connection' };
+    }
     const queries: any[] = [
       Query.equal('user_id', userId),
       Query.orderDesc('$createdAt'),
-      Query.limit(15),
+      Query.limit(PROFILE_PAGE_SIZE),
     ];
     if (cursor) queries.push(Query.cursorAfter(cursor));
     try {
       const result = await databases.listDocuments(DATABASE_ID, COL.POSTS, queries);
-      const authorIds = [...new Set(result.documents.map((p: any) => p.user_id).filter(Boolean))];
-      let authorsMap: Record<string, any> = {};
-      if (authorIds.length > 0) {
-        try {
-          const authorsResult = await databases.listDocuments(DATABASE_ID, COL.USERS, [Query.equal('$id', authorIds)]);
-          authorsMap = Object.fromEntries(authorsResult.documents.map((u: any) => [u.$id, u]));
-        } catch { /* ignore */ }
+      if (result.documents.length === 0) {
+        return { posts: [], cursor: cursor ?? null, hasMore: false };
       }
-      const mapped = result.documents.map((doc: any) => mapDocToPost(doc, authorsMap[doc.user_id]));
-      const newCursor = result.documents.length > 0 ? result.documents[result.documents.length - 1].$id : null;
-      return { posts: mapped, cursor: newCursor, hasMore: result.documents.length === 15 };
+      const mapped = await withAuthors(result.documents);
+      const newCursor = result.documents[result.documents.length - 1].$id;
+      return { posts: mapped, cursor: newCursor, hasMore: result.documents.length === PROFILE_PAGE_SIZE };
     } catch {
-      return { posts: [], cursor: null, hasMore: false };
+      return { posts: [], cursor: cursor ?? null, hasMore: true, error: 'No connection' };
     }
-  }, []);
+  }, [withAuthors]);
 
   const fetchReels = useCallback(async (params: {
-    phase: 'connections' | 'global';
-    connIds: string[];
-    connCursor: string | null;
+    phase?: 'connections' | 'global';
+    connIds?: string[];
+    connCursor?: string | null;
     globalCursor: string | null;
+    limit?: number;
     excludeIds?: string[];
-  }): Promise<{ posts: Post[]; phase: 'connections' | 'global'; connCursor: string | null; globalCursor: string | null; hasMore: boolean }> => {
-    const netTier = getCurrentNetworkTier();
-    const PAGE = netTier === 'lite' ? 8 : 18;
-    const { connIds, connCursor: initialConnCursor, globalCursor, excludeIds } = params;
-    let connCursor = initialConnCursor;
-    const isInitialLoad = !initialConnCursor && !globalCursor;
-    if (isInitialLoad) {
-      fetchedReelIdsRef.current = new Set();
-      totalGlobalReelsRef.current = undefined;
+  }): Promise<{ posts: Post[]; phase: 'connections' | 'global'; connCursor: string | null; globalCursor: string | null; hasMore: boolean; error?: string }> => {
+    const { globalCursor, limit } = params;
+    const batchLimit = limit ?? (globalCursor ? 2 : 3);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { posts: [], phase: 'global', connCursor: null, globalCursor, hasMore: true, error: 'No connection' };
     }
-
-    const seenIds = new Set<string>(fetchedReelIdsRef.current);
-    if (Array.isArray(excludeIds)) {
-      for (const id of excludeIds) seenIds.add(id);
+    if (!globalCursor) {
+      fetchedReelIdsRef.current = new Set();
     }
 
     try {
-      const videoFilter = Query.or([Query.equal('type', 'reel'), Query.isNotNull('video_id')]);
-      const resolvedConnIds = connIds.length > 0 ? connIds.slice(0, 100) : await resolveFollowingIds();
-
-      // 1) Fetch global reels in random order for For You discovery & popularity mix
-      const globalPromise = fetchRandomPostDocs(
-        [videoFilter],
-        PAGE,
-        seenIds,
-        totalGlobalReelsRef.current
-      );
-
-      // 2) Fetch latest reels from followed creators so the Following tab always ranks by latest
-      const connLatestPromise = resolvedConnIds.length > 0
-        ? databases.listDocuments(DATABASE_ID, COL.POSTS, [
-            videoFilter,
-            Query.equal('user_id', resolvedConnIds),
-            Query.orderDesc('$createdAt'),
-            ...(connCursor ? [Query.cursorAfter(connCursor)] : []),
-            Query.limit(netTier === 'lite' ? 6 : 15),
-          ]).catch(() => ({ documents: [] as any[] }))
-        : Promise.resolve({ documents: [] as any[] });
-
-      // 3) On initial load, also fetch active boosted reels so boosted slots stay populated
-      const boostedPromise = isInitialLoad
-        ? databases.listDocuments(DATABASE_ID, COL.POSTS, [
-            videoFilter,
-            Query.equal('is_boosted', true),
-            Query.limit(netTier === 'lite' ? 4 : 12),
-          ]).catch(() => ({ documents: [] as any[] }))
-        : Promise.resolve({ documents: [] as any[] });
-
-      const [globalRes, connLatestRes, boostedRes] = await Promise.all([
-        globalPromise,
-        connLatestPromise,
-        boostedPromise,
-      ]);
-
-      totalGlobalReelsRef.current = globalRes.total;
-      if (connLatestRes.documents.length > 0) {
-        connCursor = connLatestRes.documents[connLatestRes.documents.length - 1].$id;
+      let res;
+      try {
+        res = await databases.listDocuments(DATABASE_ID, COL.POSTS, [
+          Query.or([Query.equal('type', 'reel'), Query.isNotNull('video_id')]),
+          Query.orderDesc('$createdAt'),
+          ...(globalCursor ? [Query.cursorAfter(globalCursor)] : []),
+          Query.limit(batchLimit),
+        ]);
+      } catch {
+        res = await databases.listDocuments(DATABASE_ID, COL.POSTS, [
+          Query.equal('type', 'reel'),
+          Query.orderDesc('$createdAt'),
+          ...(globalCursor ? [Query.cursorAfter(globalCursor)] : []),
+          Query.limit(batchLimit),
+        ]);
       }
 
-      const combinedDocs: any[] = [];
-      for (const doc of shuffleDocuments([...globalRes.docs, ...connLatestRes.documents, ...boostedRes.documents])) {
-        if (!seenIds.has(doc.$id)) {
-          seenIds.add(doc.$id);
-          fetchedReelIdsRef.current.add(doc.$id);
-          combinedDocs.push(doc);
-        }
+      const docs = res.documents || [];
+      if (docs.length === 0) {
+        return {
+          posts: [],
+          phase: 'global',
+          connCursor: null,
+          globalCursor,
+          hasMore: false,
+        };
       }
 
-      const lastGlobalId = globalRes.docs.length > 0
-        ? globalRes.docs[globalRes.docs.length - 1].$id
-        : globalCursor;
+      for (const d of docs) fetchedReelIdsRef.current.add(d.$id);
+      const lastReelId = docs[docs.length - 1].$id;
 
       return {
-        posts: await withAuthors(combinedDocs),
+        posts: await withAuthors(docs),
         phase: 'global',
-        connCursor,
-        globalCursor: lastGlobalId,
-        hasMore: (totalGlobalReelsRef.current || 0) > fetchedReelIdsRef.current.size && combinedDocs.length > 0,
+        connCursor: null,
+        globalCursor: lastReelId,
+        hasMore: docs.length === batchLimit,
       };
     } catch {
-      return { posts: [], phase: 'global', connCursor, globalCursor, hasMore: false };
+      return { posts: [], phase: 'global', connCursor: null, globalCursor, hasMore: true, error: 'No connection' };
     }
-  }, [resolveFollowingIds, withAuthors]);
+  }, [withAuthors]);
 
   const searchAllUsers = useCallback(async (query: string): Promise<User[]> => {
     if (!query.trim()) return [];
@@ -4670,14 +4642,14 @@ export function PostProvider({ children }: { children: ReactNode }) {
   const clearStreamedComments = useCallback(() => setStreamedComments([]), []);
 
   const value: PostContextType = {
-    currentUser, isAuthenticated: !!currentUser, posts, hasMoreFeed, isFeedLoading, loadMoreFeed, appendRealtimePost, activeComments, isLoading, initError, isOffline,
+    currentUser, isAuthenticated: !!currentUser, posts, hasMoreFeed, isFeedLoading, feedLoadError, loadMoreFeed, appendRealtimePost, activeComments, isLoading, initError, isOffline,
     likedPostIds, unlikedPostIds, savedPostIds, unlockedPostIds, seenPostIds, viewedPostIds,
     followingUsernames, followingUserIds, followerUsernames, friendUsernames, sentRequestUsernames,
     receivedRequestUsernames, acceptedStrangerUsernames,
     postCountOverrides, applyPostCountUpdate,
     streamedComments, addStreamedComment, clearStreamedComments,
     activeStoryIndex, selectedChatId, selectedPostId, selectedImageUrl, selectedVideoUrl,
-    isSearchOpen, isGiftHubOpen, targetUserForGift, activeCommentPostId,
+    isSearchOpen, isGiftHubOpen, targetUserForGift, liveGiftContext, activeCommentPostId,
     settings, stories, campaigns,
     reports, tickets, mutedUserNames, connections, clusters, auditLogs,
     staff, adStats: (() => {

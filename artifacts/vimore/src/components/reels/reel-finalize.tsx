@@ -179,6 +179,10 @@ export function ReelFinalize({
             <textarea
               value={caption}
               onChange={e => setCaption(e.target.value)}
+              autoCorrect="on"
+              autoComplete="on"
+              autoCapitalize="sentences"
+              spellCheck={true}
               placeholder="Write a caption…"
               rows={5}
               className="w-full flex-1 bg-transparent text-white text-sm placeholder:text-white/25 outline-none resize-none leading-relaxed"

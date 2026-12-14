@@ -844,7 +844,7 @@ const ReelItem = memo(function ReelItem({
       )}
 
       {/* Paused overlay */}
-      {!isPlaying && (
+      {!isPlaying && Boolean(reel.videoUrl) && (
         <div className="absolute inset-0 flex items-center justify-center z-20 pointer-events-none">
           <div className="w-18 h-18 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center border border-white/20 shadow-2xl" style={{ width: 72, height: 72 }}>
             <Play className="w-9 h-9 text-white fill-white ml-1" />
@@ -861,13 +861,15 @@ const ReelItem = memo(function ReelItem({
         </div>
       )}
 
-      {/* Mute toggle — top right */}
-      <button
-        onClick={onToggleMute}
-        className="absolute top-20 right-4 z-30 w-10 h-10 rounded-2xl bg-black/40 backdrop-blur-md border border-white/10 flex items-center justify-center active:scale-90 transition-transform shadow-lg"
-      >
-        {isMuted ? <VolumeX className="w-4 h-4 text-white" /> : <Volume2 className="w-4 h-4 text-white" />}
-      </button>
+      {/* Mute toggle — top right (videos only) */}
+      {Boolean(reel.videoUrl) && (
+        <button
+          onClick={onToggleMute}
+          className="absolute top-20 right-4 z-30 w-10 h-10 rounded-2xl bg-black/40 backdrop-blur-md border border-white/10 flex items-center justify-center active:scale-90 transition-transform shadow-lg"
+        >
+          {isMuted ? <VolumeX className="w-4 h-4 text-white" /> : <Volume2 className="w-4 h-4 text-white" />}
+        </button>
+      )}
 
       {/* ── Right action rail (avatar + action buttons) ── */}
       <div className="absolute right-3 bottom-28 z-30 flex flex-col items-center gap-3 pointer-events-auto">
@@ -1102,6 +1104,7 @@ export default function ReelsPage() {
   const [reelsList, setReelsList] = useState<Post[]>([]);
   const [hasMoreReels, setHasMoreReels] = useState(true);
   const [isLoadingReels, setIsLoadingReels] = useState(false);
+  const [reelsError, setReelsError] = useState<string | null>(null);
   const isLoadingReelsRef = useRef(false);
   const reelsPhaseRef = useRef<'connections' | 'global'>('global');
   const reelsConnCursorRef = useRef<string | null>(null);
@@ -1120,9 +1123,14 @@ export default function ReelsPage() {
     if (isLoadingReelsRef.current) return;
     isLoadingReelsRef.current = true;
     setIsLoadingReels(true);
-    const connIds = [...followingUserIds].slice(0, 100);
-    fetchReels({ phase: 'global', connIds, connCursor: null, globalCursor: null })
-      .then(({ posts, phase, connCursor, globalCursor, hasMore }) => {
+    setReelsError(null);
+    fetchReels({ globalCursor: null, limit: 3 })
+      .then(({ posts, phase, connCursor, globalCursor, hasMore, error }) => {
+        if (error) {
+          setReelsError(error);
+          if (cachedReels.length > 0) setReelsList(prev => (prev.length > 0 ? prev : cachedReels));
+          return;
+        }
         setReelsList(posts);
         setHasMoreReels(hasMore);
         reelsPhaseRef.current = phase;
@@ -1130,7 +1138,8 @@ export default function ReelsPage() {
         reelsGlobalCursorRef.current = globalCursor;
       })
       .catch(() => {
-        if (isOffline && cachedReels.length > 0) setReelsList(cachedReels);
+        setReelsError('No connection');
+        if (cachedReels.length > 0) setReelsList(prev => (prev.length > 0 ? prev : cachedReels));
       })
       .finally(() => {
         setIsLoadingReels(false);
@@ -1174,60 +1183,15 @@ export default function ReelsPage() {
     ),
   [isOwnReel, followingUsernames, followingUserIds]);
 
-  /* ── For You feed: strictly <10% user's own videos; features popular videos from BOTH following & non-following users ── */
+  /* ── For You feed: preserve cursor order so appending next 2 reels never jumps the active reel ── */
   const forYouSorted = useMemo(() => {
-    const seed = sessionSeed.current;
-    const popScore = (r: Post) =>
-      (r.views || 0) + (r.likes || 0) * 5 + (r.comments || 0) * 6 + (r.shares || 0) * 8;
-
-    const shuffleTieredByPopularity = (arr: Post[], offsetSeed: number) => {
-      const sorted = [...arr].sort((a, b) => popScore(b) - popScore(a));
-      const tierSize = Math.max(3, Math.ceil(sorted.length / 3));
-      const result: Post[] = [];
-      for (let i = 0; i < sorted.length; i += tierSize) {
-        result.push(...seededShuffle(sorted.slice(i, i + tierSize), seed + offsetSeed + i));
-      }
-      return result;
-    };
-
-    const ownReels = seededShuffle(reels.filter(r => isOwnReel(r)), seed + 99);
-    const otherReels = reels.filter(r => !isOwnReel(r));
-
-    const unseenOther = otherReels.filter(r => !seenIds.has(r.$id));
-    const seenOther = otherReels.filter(r => seenIds.has(r.$id));
-
-    // Popular videos from both following AND non-following users
-    const followingPopularPool = shuffleTieredByPopularity(
-      unseenOther.filter(r => isFollowingAuthor(r)),
-      11
-    );
-    const nonFollowingPopularPool = shuffleTieredByPopularity(
-      unseenOther.filter(r => !isFollowingAuthor(r)),
-      22
-    );
-
-    const unseenOrdered: Post[] = [];
-    let fi = 0;
-    let ni = 0;
-    while (fi < followingPopularPool.length || ni < nonFollowingPopularPool.length) {
-      if (ni < nonFollowingPopularPool.length) unseenOrdered.push(nonFollowingPopularPool[ni++]);
-      if (fi < followingPopularPool.length) unseenOrdered.push(followingPopularPool[fi++]);
-    }
-
-    const seenOrdered = shuffleTieredByPopularity(seenOther, 33);
-    const baseFeed = [...unseenOrdered, ...seenOrdered];
-
-    // Keep user's own videos strictly < 10% of the For You feed (0 when fewer than 12 other reels)
-    const maxOwnAllowed = baseFeed.length >= 12 ? Math.max(1, Math.floor(baseFeed.length * 0.07)) : 0;
-    const allowedOwn = ownReels.slice(0, maxOwnAllowed);
-    for (let i = 0; i < allowedOwn.length; i++) {
-      const insertAt = Math.min(baseFeed.length, 10 + i * 14);
-      baseFeed.splice(insertAt, 0, allowedOwn[i]);
-    }
-
-    return baseFeed;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reels, isOwnReel, isFollowingAuthor]);
+    const seen = new Set<string>();
+    return reels.filter((r) => {
+      if (seen.has(r.$id)) return false;
+      seen.add(r.$id);
+      return true;
+    });
+  }, [reels]);
 
   /* ── Following feed: videos from people the user is following, ranked strictly by latest ── */
   const followingSorted = useMemo(() => {
@@ -1444,33 +1408,52 @@ export default function ReelsPage() {
     if (thumbs.length > 0) pinMediaInSW(thumbs);
   }, [activeIndex, activeFeed, isOffline]);
 
-  useEffect(() => {
-    const feedLength = activeFeed.filter(r => !r.isCampaignReel).length;
-    if (activeIndex >= feedLength - 3 && hasMoreReels && !isLoadingReelsRef.current) {
-      isLoadingReelsRef.current = true;
-      setIsLoadingReels(true);
-      const connIds = [...followingUserIds].slice(0, 100);
-      fetchReels({
-        phase: reelsPhaseRef.current,
-        connIds,
-        connCursor: reelsConnCursorRef.current,
-        globalCursor: reelsGlobalCursorRef.current,
-        excludeIds: reelsList.map(r => r.$id),
-      }).then(({ posts, phase, connCursor, globalCursor, hasMore }) => {
+  const loadMoreReels = useCallback(() => {
+    if (!hasMoreReels || isLoadingReelsRef.current) return;
+    const isInitialRetry = !reelsGlobalCursorRef.current;
+    isLoadingReelsRef.current = true;
+    setIsLoadingReels(true);
+    setReelsError(null);
+    fetchReels({
+      globalCursor: reelsGlobalCursorRef.current,
+      limit: isInitialRetry ? 3 : 2,
+    })
+      .then(({ posts, phase, connCursor, globalCursor, hasMore, error }) => {
+        if (error) {
+          setReelsError(error);
+          return;
+        }
         setReelsList(prev => {
+          if (isInitialRetry) return posts;
           const existingIds = new Set(prev.map(r => r.$id));
-          return [...prev, ...posts.filter(r => !existingIds.has(r.$id))];
+          const uniqueNew = posts.filter(r => !existingIds.has(r.$id));
+          return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
         });
         setHasMoreReels(hasMore);
         reelsPhaseRef.current = phase;
         reelsConnCursorRef.current = connCursor;
-        reelsGlobalCursorRef.current = globalCursor;
-      }).finally(() => {
+        if (globalCursor) reelsGlobalCursorRef.current = globalCursor;
+      })
+      .catch(() => {
+        setReelsError('No connection');
+      })
+      .finally(() => {
         setIsLoadingReels(false);
         isLoadingReelsRef.current = false;
       });
+  }, [fetchReels, hasMoreReels]);
+
+  useEffect(() => {
+    const organicAhead = activeFeed
+      .slice(activeIndex + 1)
+      .filter(r => !r.isCampaignReel && !r.isLiveCard).length;
+    const shouldPrefetch =
+      (activeIndex > 0 && organicAhead <= 1) ||
+      (reelTab === 'following' && activeFeed.length === 0 && reelsList.length > 0);
+    if (shouldPrefetch && hasMoreReels && !isLoadingReelsRef.current && !reelsError && reelsGlobalCursorRef.current) {
+      loadMoreReels();
     }
-  }, [activeIndex, activeFeed, hasMoreReels, fetchReels, followingUserIds, reelsList]);
+  }, [activeIndex, activeFeed, hasMoreReels, loadMoreReels, reelTab, reelsList.length, reelsError]);
 
   const handleOpenComment = useCallback(
     (reel: ReelFeedItem) => {
@@ -1524,18 +1507,36 @@ export default function ReelsPage() {
     );
   }
 
-  /* ── Empty state ── */
+  /* ── Empty / Offline state ── */
   if (activeFeed.length === 0 && reelTab === "foryou") {
     return (
       <div className="fixed inset-0 bg-black flex flex-col items-center justify-center gap-4">
         <Link href="/" className="absolute top-12 left-4 w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center">
           <ArrowLeft className="w-5 h-5 text-white" />
         </Link>
-        <div className="w-20 h-20 rounded-3xl bg-white/5 border border-white/10 flex items-center justify-center mb-2">
-          <Film className="w-10 h-10 text-white/20" />
-        </div>
-        <p className="text-white/60 font-black text-lg">No reels yet</p>
-        <p className="text-white/30 text-sm text-center px-8">Videos posted by creators will appear here</p>
+        {reelsError ? (
+          <>
+            <div className="w-20 h-20 rounded-3xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center mb-2">
+              <WifiOff className="w-10 h-10 text-amber-400" />
+            </div>
+            <p className="text-white/80 font-black text-lg">No connection</p>
+            <button
+              type="button"
+              onClick={() => loadMoreReels()}
+              className="text-xs font-bold text-primary hover:underline"
+            >
+              Tap to retry
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="w-20 h-20 rounded-3xl bg-white/5 border border-white/10 flex items-center justify-center mb-2">
+              <Film className="w-10 h-10 text-white/20" />
+            </div>
+            <p className="text-white/60 font-black text-lg">No reels yet</p>
+            <p className="text-white/30 text-sm text-center px-8">Videos posted by creators will appear here</p>
+          </>
+        )}
       </div>
     );
   }
@@ -1626,9 +1627,29 @@ export default function ReelsPage() {
               />
             ))}
             {isLoadingReels && reelsList.length > 0 && (
-              <div className="h-[100svh] w-full flex-shrink-0 snap-start bg-black flex flex-col items-center justify-center gap-3">
-                <div className="w-10 h-10 rounded-full border-2 border-white/10 border-t-primary animate-spin" />
-                <p className="text-white/30 text-xs font-bold uppercase tracking-widest">Loading more</p>
+              <div className="py-6 w-full flex-shrink-0 snap-end bg-black flex items-center justify-center gap-2">
+                <div className="w-4 h-4 rounded-full border-2 border-white/20 border-t-primary animate-spin" />
+                <p className="text-white/60 text-xs font-bold">Loading more...</p>
+              </div>
+            )}
+            {!isLoadingReels && reelsError && reelsList.length > 0 && (
+              <div className="py-6 w-full flex-shrink-0 snap-end bg-black flex flex-col items-center justify-center gap-1.5">
+                <div className="flex items-center gap-2 text-amber-400">
+                  <WifiOff className="h-4 w-4" />
+                  <span className="text-xs font-bold">No connection</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadMoreReels()}
+                  className="text-[11px] font-bold text-primary hover:underline"
+                >
+                  Tap to retry
+                </button>
+              </div>
+            )}
+            {!isLoadingReels && !hasMoreReels && !reelsError && reelsList.length > 0 && (
+              <div className="py-6 w-full flex-shrink-0 snap-end bg-black flex items-center justify-center">
+                <p className="text-white/50 text-xs font-bold">No more posts</p>
               </div>
             )}
           </>

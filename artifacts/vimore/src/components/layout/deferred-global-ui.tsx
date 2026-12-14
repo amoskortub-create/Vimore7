@@ -35,6 +35,10 @@ const GiftHub = dynamic(
   () => import("@/components/post/gift-hub").then((m) => m.GiftHub),
   { ssr: false }
 );
+const PostGiftFloatOverlay = dynamic(
+  () => import("@/components/post/post-gift-float-overlay").then((m) => m.PostGiftFloatOverlay),
+  { ssr: false }
+);
 const GoLiveModal = dynamic(
   () => import("@/components/live/GoLiveModal").then((m) => m.GoLiveModal),
   { ssr: false }
@@ -122,6 +126,7 @@ export function DeferredGlobalPortals() {
       <SearchPortal />
       <CommentHub />
       <GiftHub />
+      <PostGiftFloatOverlay />
       <GoLiveModal />
       {currentUser && <ReelUploadBanner />}
     </>

@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { hasFreshPresence } from "@/lib/presence";
 
 interface OnlineIndicatorProps {
   isOnline: boolean;
@@ -9,8 +10,6 @@ interface OnlineIndicatorProps {
   className?: string;
   dotClassName?: string;
 }
-
-const STALE_THRESHOLD_MS = 90_000; // 90 seconds — if heartbeat missed, treat as offline
 
 function formatLastSeen(lastSeenAt: string): string {
   const date = new Date(lastSeenAt);
@@ -39,10 +38,8 @@ export function OnlineIndicator({
 }: OnlineIndicatorProps) {
   const dot = dotClassName || "h-2.5 w-2.5";
 
-  // Treat as offline if the last heartbeat is stale (tab killed without firing events)
-  const effectivelyOnline = isOnline && (
-    !lastSeenAt || (Date.now() - new Date(lastSeenAt).getTime()) < STALE_THRESHOLD_MS
-  );
+  // Treat as offline if last_seen_at is missing or stale (> 90s)
+  const effectivelyOnline = hasFreshPresence(isOnline, lastSeenAt);
 
   if (effectivelyOnline) {
     return (

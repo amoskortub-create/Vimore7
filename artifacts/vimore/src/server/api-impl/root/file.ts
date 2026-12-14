@@ -68,7 +68,8 @@ export async function GET(
     return NextResponse.json({ error: 'Storage proxy not configured' }, { status: 500 });
   }
 
-  const sp = req.nextUrl.searchParams;
+  const sp = new URLSearchParams(req.nextUrl.searchParams.toString());
+  sp.delete('media_type');
   const hasPreview =
     sp.has('width') || sp.has('height') || sp.has('quality') || sp.has('output');
   const endpointKind = hasPreview ? 'preview' : 'view';

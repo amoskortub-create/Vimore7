@@ -3,6 +3,12 @@
     "id": "components/feed/create-story-modal.tsx -> @/lib/upload",
     "files": []
   },
+  "components/feed/create-story-modal.tsx -> heic2any": {
+    "id": "components/feed/create-story-modal.tsx -> heic2any",
+    "files": [
+      "static/chunks/_app-pages-browser_node_modules_bun_heic2any_0_0_4_node_modules_heic2any_dist_heic2any_js.js"
+    ]
+  },
   "components/layout/deferred-global-ui.tsx -> @/components/ad/ad-portal": {
     "id": "components/layout/deferred-global-ui.tsx -> @/components/ad/ad-portal",
     "files": [
@@ -117,6 +123,10 @@
       "static/chunks/_app-pages-browser_src_components_post_gift-hub_tsx.js"
     ]
   },
+  "components/layout/deferred-global-ui.tsx -> @/components/post/post-gift-float-overlay": {
+    "id": "components/layout/deferred-global-ui.tsx -> @/components/post/post-gift-float-overlay",
+    "files": []
+  },
   "components/layout/deferred-global-ui.tsx -> @/components/post/post-portal": {
     "id": "components/layout/deferred-global-ui.tsx -> @/components/post/post-portal",
     "files": [
@@ -128,6 +138,10 @@
     "files": [
       "static/chunks/_app-pages-browser_src_components_reels_reel-upload-banner_tsx.js"
     ]
+  },
+  "components/layout/global-realtime.tsx -> @/lib/offline-cache": {
+    "id": "components/layout/global-realtime.tsx -> @/lib/offline-cache",
+    "files": []
   },
   "components/post/post-card.tsx -> ./boost-portal": {
     "id": "components/post/post-card.tsx -> ./boost-portal",
@@ -155,17 +169,17 @@
       "static/chunks/_app-pages-browser_src_lib_marketplace_ts.js"
     ]
   },
+  "context/PostContext.tsx -> @/lib/offline-cache": {
+    "id": "context/PostContext.tsx -> @/lib/offline-cache",
+    "files": []
+  },
   "context/PostContext.tsx -> @/lib/upload": {
     "id": "context/PostContext.tsx -> @/lib/upload",
-    "files": [
-      "static/chunks/_app-pages-browser_src_lib_upload_ts.js"
-    ]
+    "files": []
   },
   "lib/marketplace.ts -> ./upload": {
     "id": "lib/marketplace.ts -> ./upload",
-    "files": [
-      "static/chunks/_app-pages-browser_src_lib_upload_ts.js"
-    ]
+    "files": []
   },
   "lib/media-permissions.ts -> @capacitor/camera": {
     "id": "lib/media-permissions.ts -> @capacitor/camera",

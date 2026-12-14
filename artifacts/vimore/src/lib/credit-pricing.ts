@@ -11,8 +11,10 @@ export const CREDIT_PRICES = {
   marketplaceBoostPerDay: 50,
   storeBoostPerDay: 50,
   adPerDay: 75,
+  adsBundlePerDay: 75,
+  inAppPushPerDay: 50,
   pushVimorePerDay: 50,
-  popupApiPerDay: 50,
+  popupApiPerDay: 0,
   pushApiPerDay: 50,
 } as const;
 

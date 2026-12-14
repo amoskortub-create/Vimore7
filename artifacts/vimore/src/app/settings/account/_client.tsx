@@ -449,6 +449,10 @@ export default function AccountCenter() {
                     onChange={(e) => setPasswords({...passwords, current: e.target.value})}
                     className="h-12 bg-secondary/30 border-none rounded-xl pr-10"
                     placeholder="Enter current password"
+                    autoComplete="current-password"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                   />
                   <button type="button" onClick={() => setShowCurrentPassword(!showCurrentPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground/60 hover:text-foreground">
                     {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -464,6 +468,10 @@ export default function AccountCenter() {
                     onChange={(e) => setPasswords({...passwords, new: e.target.value})}
                     className="h-12 bg-secondary/30 border-none rounded-xl pr-10"
                     placeholder="Enter new password"
+                    autoComplete="new-password"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                   />
                   <button type="button" onClick={() => setShowNewPassword(!showNewPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground/60 hover:text-foreground">
                     {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -478,6 +486,10 @@ export default function AccountCenter() {
                   onChange={(e) => setPasswords({...passwords, confirm: e.target.value})}
                   className="h-12 bg-secondary/30 border-none rounded-xl"
                   placeholder="Re-enter new password"
+                  autoComplete="new-password"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                 />
               </div>
             </div>
@@ -574,6 +586,10 @@ export default function AccountCenter() {
                     value={deletePassword}
                     onChange={(e) => setDeletePassword(e.target.value)}
                     placeholder="Enter your password to confirm"
+                    autoComplete="current-password"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     className="h-12 bg-secondary/30 border-none rounded-xl pr-10"
                     autoFocus
                     disabled={isDeletingAccount}

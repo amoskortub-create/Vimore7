@@ -19,11 +19,13 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { GIFT_CATEGORIES, GIFT_ITEMS } from "@/lib/ld-monetization";
 import { CREDIT_LIMITS } from "@/lib/credit-pricing";
+import { getGiftGifUrl } from "@/lib/gift-gifs";
 
 interface GiftItem {
   id: string;
   name: string;
   emoji: string;
+  gifUrl: string;
   cost: number;
   category: string;
 }
@@ -37,6 +39,11 @@ const ALL_GIFTS: GiftItem[] = GIFT_ITEMS.map((gift) => ({
   id: gift.id,
   name: gift.name,
   emoji: gift.emoji,
+  gifUrl: getGiftGifUrl({
+    giftId: gift.id,
+    giftName: gift.name,
+    giftEmoji: gift.emoji,
+  }),
   cost: gift.priceCredits,
   category: gift.category,
 }));
@@ -47,6 +54,7 @@ export function GiftHub() {
     closeGiftHub,
     currentUser,
     targetUserForGift,
+    liveGiftContext,
     processGiftTransaction,
     triggerHaptic,
   } = usePosts();
@@ -94,13 +102,18 @@ export function GiftHub() {
         itemName: selectedGift.name,
         giftEmoji: selectedGift.emoji,
       });
+      if (liveGiftContext?.liveId) {
+        setSelectedGift(null);
+        closeGiftHub();
+        return;
+      }
       setIsSuccess(true);
       triggerHaptic(100);
       setTimeout(() => {
         setIsSuccess(false);
         setSelectedGift(null);
         closeGiftHub();
-      }, 2200);
+      }, 2000);
     } catch (e: any) {
       toast({ variant: "destructive", title: "Gift Failed", description: e.message });
     } finally {
@@ -133,16 +146,24 @@ export function GiftHub() {
           <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-6 animate-in zoom-in-95 duration-500">
             <div className="relative">
               <div className="absolute inset-0 bg-cyan-400/30 blur-3xl rounded-full scale-150" />
-              <div className="relative h-28 w-28 bg-gradient-to-br from-cyan-400 to-cyan-600 rounded-[2.5rem] flex items-center justify-center shadow-2xl shadow-cyan-500/40">
-                <CheckCircle2 className="h-14 w-14 text-white" strokeWidth={2.5} />
+              <div className="relative h-36 w-36 bg-white/5 border border-cyan-400/30 rounded-[2.5rem] flex items-center justify-center shadow-2xl shadow-cyan-500/30 p-3">
+                {selectedGift ? (
+                  <img
+                    src={selectedGift.gifUrl}
+                    alt={selectedGift.name}
+                    className="h-28 w-28 object-contain"
+                  />
+                ) : (
+                  <CheckCircle2 className="h-14 w-14 text-cyan-400" strokeWidth={2.5} />
+                )}
               </div>
             </div>
             <div className="text-center space-y-2 px-8">
               <h3 className="text-3xl font-black italic uppercase tracking-tighter text-white">
                 Gift Sent!
               </h3>
-              <p className="text-sm font-bold text-white/50 uppercase tracking-widest">
-                {selectedGift?.emoji} {selectedGift?.name} → @{targetUserForGift?.username}
+              <p className="text-sm font-bold text-white/60 uppercase tracking-widest">
+                {selectedGift?.name} → @{targetUserForGift?.username}
               </p>
             </div>
             <div className="flex items-center gap-2 bg-cyan-500/10 border border-cyan-500/20 rounded-2xl px-5 py-3">
@@ -189,6 +210,10 @@ export function GiftHub() {
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/30" />
                 <input
                   type="text"
+                  autoCorrect="on"
+                  autoComplete="on"
+                  autoCapitalize="sentences"
+                  spellCheck={true}
                   placeholder="Search gifts..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -221,14 +246,14 @@ export function GiftHub() {
             </div>
 
             {/* ── Gift Grid ── */}
-            <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-36">
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-44">
               {filteredGifts.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-40 gap-3">
                   <span className="text-3xl">🔍</span>
                   <p className="text-white/30 text-sm font-bold uppercase tracking-widest">No gifts found</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-4 sm:grid-cols-5 gap-2.5">
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5">
                   {filteredGifts.map((gift) => {
                     const isSelected = selectedGift?.id === gift.id;
                     const affordable = userBalance >= gift.cost;
@@ -239,32 +264,38 @@ export function GiftHub() {
                         className={cn(
                           "group relative flex flex-col items-center gap-1.5 p-2.5 rounded-2xl transition-all duration-200 active:scale-95",
                           isSelected
-                            ? "bg-cyan-500/15 ring-2 ring-cyan-400/60 scale-[1.04]"
+                            ? "bg-cyan-500/15 ring-2 ring-cyan-400/70 scale-[1.03]"
                             : affordable
                             ? "bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06]"
-                            : "bg-white/[0.02] border border-white/[0.04] opacity-50"
+                            : "bg-white/[0.02] border border-white/[0.04] opacity-55"
                         )}
                       >
                         {isSelected && (
                           <div className="absolute inset-0 bg-cyan-400/5 rounded-2xl" />
                         )}
-                        {/* Emoji */}
+                        {/* Animated Gift GIF */}
                         <div className={cn(
-                          "h-12 w-12 rounded-xl flex items-center justify-center text-2xl transition-all duration-200 relative z-10",
-                          isSelected ? "bg-cyan-500/20 scale-110" : "bg-white/5"
+                          "h-14 w-14 rounded-xl flex items-center justify-center transition-all duration-200 relative z-10 overflow-hidden",
+                          isSelected ? "bg-cyan-500/20 scale-110" : "bg-white/[0.04]"
                         )}>
-                          {gift.emoji}
+                          <img
+                            src={gift.gifUrl}
+                            alt={gift.name}
+                            loading="eager"
+                            decoding="async"
+                            className="h-12 w-12 object-contain"
+                          />
                         </div>
                         {/* Name */}
-                        <p className="text-[7.5px] font-black uppercase tracking-wide text-white/50 text-center leading-tight line-clamp-1 w-full relative z-10">
+                        <p className="text-[9px] font-black uppercase tracking-wide text-white/80 text-center leading-tight line-clamp-1 w-full relative z-10">
                           {gift.name}
                         </p>
-                        {/* Price */}
+                        {/* Credits */}
                         <div className="flex items-center gap-1 relative z-10">
-                          <Gem className={cn("h-2.5 w-2.5", isSelected ? "text-cyan-400" : "text-cyan-500/60")} />
+                          <Gem className={cn("h-2.5 w-2.5", isSelected ? "text-cyan-400" : "text-cyan-500/70")} />
                           <span className={cn(
                             "text-[10px] font-black tabular-nums",
-                            isSelected ? "text-cyan-300" : "text-white/70"
+                            isSelected ? "text-cyan-300" : "text-white/75"
                           )}>
                             {gift.cost}
                           </span>
@@ -281,24 +312,32 @@ export function GiftHub() {
               )}
             </div>
 
-            {/* ── Bottom Action Bar ── */}
+            {/* ── Bottom Action Bar (Big Preview GIF on tap) ── */}
             <div className="absolute bottom-0 left-0 right-0 z-50">
               <div className="bg-gradient-to-t from-[#080C14] via-[#080C14]/95 to-transparent pt-8 pb-6 px-4">
                 {selectedGift ? (
                   <div className="flex items-center gap-3 animate-in slide-in-from-bottom-4 duration-300">
-                    {/* Gift preview */}
-                    <div className="flex-1 bg-white/5 border border-white/10 rounded-2xl px-4 h-16 flex items-center gap-3">
-                      <span className="text-2xl">{selectedGift.emoji}</span>
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-black text-white/40 uppercase tracking-widest">Sending</p>
-                        <p className="text-sm font-black text-white truncate">{selectedGift.name}</p>
+                    {/* Big Animated Preview */}
+                    <div className="flex-1 bg-white/5 border border-cyan-400/25 rounded-2xl px-3.5 py-2 flex items-center gap-3">
+                      <div className="h-20 w-20 shrink-0 rounded-2xl bg-black/40 border border-white/10 flex items-center justify-center p-1">
+                        <img
+                          src={selectedGift.gifUrl}
+                          alt={selectedGift.name}
+                          className="h-18 w-18 object-contain"
+                        />
                       </div>
-                      <div className="ml-auto flex items-center gap-1 shrink-0">
-                        <Gem className="h-4 w-4 text-cyan-400" />
-                        <span className="text-lg font-black text-cyan-300 tabular-nums">
-                          {selectedGift.cost}
-                        </span>
-                        <span className="text-[9px] font-black text-cyan-400/70 uppercase">Credits</span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[10px] font-black text-cyan-300 uppercase tracking-widest">
+                          Ready to Send
+                        </p>
+                        <p className="text-sm font-black text-white truncate">{selectedGift.name}</p>
+                        <div className="mt-1 flex items-center gap-1">
+                          <Gem className="h-3.5 w-3.5 text-cyan-400" />
+                          <span className="text-base font-black text-cyan-300 tabular-nums">
+                            {selectedGift.cost}
+                          </span>
+                          <span className="text-[9px] font-black text-cyan-400/70 uppercase">Credits</span>
+                        </div>
                       </div>
                     </div>
 
@@ -307,13 +346,13 @@ export function GiftHub() {
                       <Button
                         onClick={handleConfirmSend}
                         disabled={isSyncing}
-                        className="h-16 px-8 rounded-2xl font-black italic uppercase tracking-widest text-sm shadow-2xl transition-all active:scale-95 shrink-0 bg-gradient-to-r from-cyan-500 to-cyan-600 text-white shadow-cyan-500/30 hover:from-cyan-400 hover:to-cyan-500"
+                        className="h-20 px-7 rounded-2xl font-black italic uppercase tracking-widest text-sm shadow-2xl transition-all active:scale-95 shrink-0 bg-gradient-to-r from-cyan-500 to-cyan-600 text-white shadow-cyan-500/30 hover:from-cyan-400 hover:to-cyan-500"
                       >
                         {isSyncing ? <Loader2 className="h-5 w-5 animate-spin" /> : "Send"}
                       </Button>
                     ) : (
                       <Link href="/currency" onClick={closeGiftHub}>
-                        <Button className="h-16 px-6 rounded-2xl font-black italic uppercase tracking-widest text-xs shadow-2xl transition-all active:scale-95 shrink-0 bg-amber-500 hover:bg-amber-400 text-black">
+                        <Button className="h-20 px-6 rounded-2xl font-black italic uppercase tracking-widest text-xs shadow-2xl transition-all active:scale-95 shrink-0 bg-amber-500 hover:bg-amber-400 text-black">
                           Top Up
                         </Button>
                       </Link>
@@ -322,7 +361,7 @@ export function GiftHub() {
                 ) : (
                   <div className="flex items-center justify-between px-1">
                     <p className="text-[10px] font-bold text-white/25 uppercase tracking-widest">
-                      Tap a gift to select it · 80% to creator, 20% fee
+                      Tap a gift to preview · 80% to creator, 20% fee
                     </p>
                     <Link href="/currency" onClick={closeGiftHub}>
                       <button className="flex items-center gap-1.5 bg-cyan-500/10 border border-cyan-500/20 rounded-xl px-3 py-2">

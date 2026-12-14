@@ -13,9 +13,10 @@ import { useTranslation } from "@/context/LanguageContext";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { databases, Query, COL, DATABASE_ID, BUCKET, getFileUrl, avatarFallback } from "@/lib/appwrite";
+import { hasFreshPresence } from "@/lib/presence";
 
 export function SuggestedFollows() {
-  const { connections, posts, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, cancelFriendRequest, currentUser, settings, blockedUsernames, mutedUserNames, triggerHaptic } = usePosts();
+  const { connections, posts, isOffline, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, cancelFriendRequest, currentUser, settings, blockedUsernames, mutedUserNames, triggerHaptic } = usePosts();
   const { t } = useTranslation();
   const { tier } = useNetwork();
 
@@ -119,7 +120,7 @@ export function SuggestedFollows() {
         avatar: u.avatar_id ? getFileUrl(BUCKET.AVATARS, u.avatar_id) : avatarFallback(u.name || 'U'),
         category: u.category || 'Creator',
         isVerified: u.is_verified || false,
-        isOnline: u.is_online || false,
+        isOnline: hasFreshPresence(u.is_online, u.last_seen_at),
         lastSeenAt: u.last_seen_at || null,
       })));
     }).catch(() => {});
@@ -147,7 +148,10 @@ export function SuggestedFollows() {
         <div className="flex w-max space-x-4 px-6 pb-4">
           {suggestions.map((person) => {
             const sent = isRequestSent(person.username);
-            const isOnlineVisible = person.isOnline && !settings?.isGhostMode;
+            const isOnlineVisible =
+              !isOffline &&
+              !settings?.isGhostMode &&
+              hasFreshPresence(person.isOnline, person.lastSeenAt);
             
             return (
               <div 

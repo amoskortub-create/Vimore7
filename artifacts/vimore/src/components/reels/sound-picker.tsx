@@ -125,6 +125,11 @@ export function SoundPicker({ onSelect, onClose, preloadSoundId, currentSound }:
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/40" />
             <input
+              type="search"
+              autoCorrect="on"
+              autoComplete="on"
+              autoCapitalize="sentences"
+              spellCheck={true}
               value={search}
               onChange={e => setSearch(e.target.value)}
               placeholder="Search sounds..."

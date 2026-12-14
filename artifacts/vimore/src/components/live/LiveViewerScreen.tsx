@@ -61,6 +61,12 @@ import {
   type LiveTopGifter,
 } from '@/lib/live-utils';
 import {
+  LIKE_PARTICLE_GIFS,
+  getGiftGifUrl,
+  isBigGift,
+  isGoldenBorderGift,
+} from '@/lib/gift-gifs';
+import {
   LiveAudioGuestsStrip,
   LiveOverlaysAndChat,
   LiveShareDialog,
@@ -263,14 +269,20 @@ function ViewerRoomInner({
     if (latest.$id !== lastSeenGiftIdRef.current) {
       lastSeenGiftIdRef.current = latest.$id;
       const emojiMatch = String(latest.content || '').match(/sent\s+(\S+)\s+(.+?)\s+\((\d+)/);
+      const giftEmoji = emojiMatch?.[1] || '🎁';
+      const giftName = emojiMatch?.[2] || 'Gift';
+      const creditCost = Number(emojiMatch?.[3] || 0);
       setGiftBurst({
         id: latest.$id,
         senderName: String(latest.name || latest.username || 'Supporter'),
-        giftEmoji: emojiMatch?.[1] || '🎁',
-        giftName: emojiMatch?.[2] || 'Gift',
-        creditCost: Number(emojiMatch?.[3] || 0),
+        giftEmoji,
+        giftName,
+        creditCost,
+        gifUrl: getGiftGifUrl({ giftName, giftEmoji }),
+        isBig: isBigGift(creditCost, giftName, giftEmoji),
+        isGoldenBorder: isGoldenBorderGift(giftName, giftEmoji),
       });
-      const t = window.setTimeout(() => setGiftBurst(null), 3200);
+      const t = window.setTimeout(() => setGiftBurst(null), 4500);
       return () => window.clearTimeout(t);
     }
   }, [comments]);
@@ -307,20 +319,29 @@ function ViewerRoomInner({
   const spawnHeart = useCallback(() => {
     triggerHaptic(5);
     const colors = ['#f43f5e', '#ec4899', '#a855f7', '#fb7185', '#f59e0b'];
-    const id = heartIdRef.current++;
-    setFloatingHearts((prev) => [
-      ...prev.slice(-10),
-      {
+    const burstCount = 2 + (heartIdRef.current % 2);
+    const createdIds: number[] = [];
+    const newItems: FloatingHeart[] = [];
+    for (let i = 0; i < burstCount; i++) {
+      const id = heartIdRef.current++;
+      createdIds.push(id);
+      const speedMs = 2100 + Math.floor(Math.random() * 1200);
+      newItems.push({
         id,
-        leftOffset: Math.floor(Math.random() * 44) - 22,
+        leftOffset: Math.floor(Math.random() * 48) - 24,
         color: colors[id % colors.length],
-      },
-    ]);
+        gifUrl: LIKE_PARTICLE_GIFS[id % LIKE_PARTICLE_GIFS.length],
+        speedMs,
+        scale: 0.78 + Math.random() * 0.48,
+        driftX: Math.floor(Math.random() * 52) - 26,
+      });
+    }
+    setFloatingHearts((prev) => [...prev.slice(-28), ...newItems]);
     pendingHeartsRef.current += 1;
     setLive((prev) => ({ ...prev, total_likes: Number(prev.total_likes || 0) + 1 }));
     window.setTimeout(() => {
-      setFloatingHearts((prev) => prev.filter((h) => h.id !== id));
-    }, 1800);
+      setFloatingHearts((prev) => prev.filter((h) => !createdIds.includes(h.id)));
+    }, 3500);
   }, [setLive, triggerHaptic]);
 
   const handleSendComment = async (e?: React.FormEvent) => {
@@ -361,15 +382,25 @@ function ViewerRoomInner({
       {
         liveId: live.$id,
         onSuccess: (result) => {
+          const giftId = result?.gift?.gift_id ? String(result.gift.gift_id) : undefined;
+          const giftEmoji = result?.gift?.gift_emoji || '🎁';
+          const giftName = result?.gift?.gift_name || 'Gift';
+          const creditCost = Number(result?.gift?.credit_cost || 0);
+          const burstId = result?.gift?.$id || String(Date.now());
+          lastSeenGiftIdRef.current = burstId;
           setGiftBurst({
-            id: result?.gift?.$id || String(Date.now()),
+            id: burstId,
             senderName: currentUser?.name || 'You',
-            giftEmoji: result?.gift?.gift_emoji || '🎁',
-            giftName: result?.gift?.gift_name || 'Gift',
-            creditCost: Number(result?.gift?.credit_cost || 0),
+            giftEmoji,
+            giftName,
+            creditCost,
+            giftId,
+            gifUrl: getGiftGifUrl({ giftId, giftName, giftEmoji }),
+            isBig: isBigGift(creditCost, giftName, giftEmoji),
+            isGoldenBorder: isGoldenBorderGift(giftName, giftEmoji),
           });
           void onRefreshState();
-          window.setTimeout(() => setGiftBurst(null), 3200);
+          window.setTimeout(() => setGiftBurst(null), 4500);
         },
       }
     );
@@ -485,7 +516,10 @@ function ViewerRoomInner({
 
   return (
     <div
-      className="relative h-[100dvh] w-full overflow-hidden bg-black text-white select-none"
+      className={cn(
+        'relative h-[100dvh] w-full overflow-hidden bg-black text-white select-none',
+        giftBurst?.isBig && 'animate-vimore-live-shake'
+      )}
       onDoubleClick={spawnHeart}
     >
       {/* ── REMOTE HOST + GUEST VIDEO STAGE ── */}

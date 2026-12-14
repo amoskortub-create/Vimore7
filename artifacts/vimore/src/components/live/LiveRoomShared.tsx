@@ -57,12 +57,22 @@ import {
   formatLiveClock,
   type LiveTopGifter,
 } from '@/lib/live-utils';
+import {
+  LIKE_PARTICLE_GIFS,
+  getGiftGifUrl,
+  isBigGift,
+  isGoldenBorderGift,
+} from '@/lib/gift-gifs';
 import { cn } from '@/lib/utils';
 
 export interface FloatingHeart {
   id: number;
   leftOffset: number;
   color: string;
+  gifUrl?: string;
+  speedMs?: number;
+  scale?: number;
+  driftX?: number;
 }
 
 export interface GiftBurst {
@@ -71,7 +81,20 @@ export interface GiftBurst {
   giftName: string;
   giftEmoji: string;
   creditCost: number;
+  giftId?: string;
+  gifUrl?: string;
+  isBig?: boolean;
+  isGoldenBorder?: boolean;
 }
+
+const CONFETTI_PIECES = Array.from({ length: 24 }, (_, idx) => ({
+  id: idx,
+  left: `${(idx * 4.2 + (idx % 3) * 2) % 98}%`,
+  delay: `${(idx % 6) * 0.14}s`,
+  duration: `${2.2 + (idx % 5) * 0.35}s`,
+  drift: `${(idx % 2 === 0 ? 1 : -1) * (16 + (idx % 4) * 14)}px`,
+  color: ['#fbbf24', '#22d3ee', '#f43f5e', '#a855f7', '#34d399', '#ffffff'][idx % 6],
+}));
 
 export function LiveAudioGuestsStrip({
   audioGuests,
@@ -177,25 +200,37 @@ export function LiveTopGiftersStrip({ topGifters }: { topGifters: LiveTopGifter[
   if (!topGifters.length) return null;
   return (
     <div className="flex flex-col items-end gap-1">
-      {topGifters.map((g, idx) => (
-        <div
-          key={g.userId}
-          className="flex items-center gap-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold border border-white/10"
-        >
-          <Crown
-            className={cn(
-              'h-3 w-3 shrink-0',
-              idx === 0 ? 'text-amber-400' : idx === 1 ? 'text-slate-300' : 'text-amber-600'
-            )}
-          />
-          <Avatar className="h-4 w-4">
-            {isMediaUrl(g.avatar) && <AvatarImage src={g.avatar} />}
-            <AvatarFallback className="text-[8px]">{g.name?.[0] || 'G'}</AvatarFallback>
-          </Avatar>
-          <span className="max-w-[70px] truncate">{g.name}</span>
-          <span className="text-cyan-300 tabular-nums">{g.totalCredits}</span>
-        </div>
-      ))}
+      {topGifters.map((g, idx) => {
+        const giftGif = getGiftGifUrl({
+          giftId: g.lastGiftId,
+          giftName: g.lastGiftName,
+          giftEmoji: g.lastGiftEmoji,
+        });
+        return (
+          <div
+            key={g.userId}
+            className="flex items-center gap-1.5 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-bold border border-white/15 shadow-md"
+          >
+            <Crown
+              className={cn(
+                'h-3 w-3 shrink-0',
+                idx === 0 ? 'text-amber-400' : idx === 1 ? 'text-slate-300' : 'text-amber-600'
+              )}
+            />
+            <Avatar className="h-4 w-4">
+              {isMediaUrl(g.avatar) && <AvatarImage src={g.avatar} />}
+              <AvatarFallback className="text-[8px]">{g.name?.[0] || 'G'}</AvatarFallback>
+            </Avatar>
+            <span className="max-w-[68px] truncate text-white">{g.name}</span>
+            <img
+              src={giftGif}
+              alt={g.lastGiftName || 'Gift'}
+              className="h-4 w-4 shrink-0 object-contain"
+            />
+            <span className="text-cyan-300 tabular-nums">{g.totalCredits}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -387,37 +422,104 @@ export function LiveOverlaysAndChat({
         )}
       </div>
 
-      {/* Big Gift Celebration Overlay */}
+      {/* Golden Border Flash (Crown / Trophy / Rocket) */}
+      {giftBurst && (giftBurst.isGoldenBorder ?? isGoldenBorderGift(giftBurst.giftName, giftBurst.giftEmoji)) && (
+        <div
+          className="pointer-events-none fixed inset-0 z-40 border-[5px] border-amber-400/90 animate-vimore-golden-border"
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Confetti Rain for Big Gifts */}
+      {giftBurst && (giftBurst.isBig ?? isBigGift(giftBurst.creditCost, giftBurst.giftName, giftBurst.giftEmoji)) && (
+        <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden" aria-hidden="true">
+          {CONFETTI_PIECES.map((piece) => (
+            <span
+              key={`${giftBurst.id}-${piece.id}`}
+              style={{
+                left: piece.left,
+                backgroundColor: piece.color,
+                animationDelay: piece.delay,
+                ['--confetti-dur' as any]: piece.duration,
+                ['--confetti-dx' as any]: piece.drift,
+              }}
+              className="vimore-confetti-fall absolute -top-4 h-3 w-2 rounded-sm shadow-sm"
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Animated Gift GIF Celebration Overlay (Video continues uninterrupted behind) */}
       {giftBurst && (
         <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center px-6">
-          <div className="animate-in zoom-in-75 fade-in duration-300 flex flex-col items-center rounded-[2.5rem] border border-cyan-400/40 bg-[#0b0e17]/95 px-8 py-6 text-center shadow-2xl shadow-cyan-500/30">
-            <div className="text-7xl animate-bounce">{giftBurst.giftEmoji}</div>
-            <p className="mt-3 text-sm font-black uppercase tracking-widest text-cyan-300">
-              {giftBurst.senderName} sent {giftBurst.giftName}!
-            </p>
-            {giftBurst.creditCost > 0 && (
-              <p className="mt-1 text-xs font-bold text-amber-300">
-                +{giftBurst.creditCost} Credits
+          <div
+            key={giftBurst.id}
+            className="vimore-live-gift-float flex flex-col items-center text-center"
+          >
+            <div className="relative flex items-center justify-center">
+              <div
+                className={cn(
+                  'absolute -inset-6 rounded-full blur-2xl opacity-75',
+                  (giftBurst.isGoldenBorder ?? isGoldenBorderGift(giftBurst.giftName, giftBurst.giftEmoji))
+                    ? 'bg-amber-400/55'
+                    : 'bg-cyan-400/45'
+                )}
+              />
+              <Sparkles className="absolute -top-4 -left-4 h-6 w-6 text-amber-300 animate-ping" />
+              <Sparkles className="absolute -top-2 -right-5 h-5 w-5 text-cyan-300 animate-pulse" />
+              <img
+                src={
+                  giftBurst.gifUrl ||
+                  getGiftGifUrl({
+                    giftId: giftBurst.giftId,
+                    giftName: giftBurst.giftName,
+                    giftEmoji: giftBurst.giftEmoji,
+                  })
+                }
+                alt={giftBurst.giftName}
+                className={cn(
+                  'relative z-10 object-contain drop-shadow-[0_14px_34px_rgba(0,0,0,0.75)]',
+                  (giftBurst.isBig ?? isBigGift(giftBurst.creditCost, giftBurst.giftName, giftBurst.giftEmoji))
+                    ? 'h-52 w-52 sm:h-60 sm:w-60'
+                    : 'h-44 w-44 sm:h-52 sm:w-52'
+                )}
+              />
+            </div>
+            <div className="mt-1 rounded-full border border-white/25 bg-black/75 px-4 py-1.5 backdrop-blur-md shadow-xl">
+              <p className="text-xs sm:text-sm font-black uppercase tracking-wider text-white">
+                {giftBurst.senderName} sent {giftBurst.giftName}!
               </p>
-            )}
+              {giftBurst.creditCost > 0 && (
+                <p className="text-[11px] font-black text-amber-300">
+                  +{giftBurst.creditCost} Credits
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Floating Hearts */}
-      <div className="pointer-events-none absolute right-4 bottom-24 z-30 h-56 w-16 overflow-visible">
-        {floatingHearts.map((h) => (
-          <span
-            key={h.id}
-            style={{
-              transform: `translateX(${h.leftOffset}px)`,
-              color: h.color,
-            }}
-            className="absolute bottom-0 right-2 text-2xl animate-bounce opacity-90 drop-shadow-lg transition-all duration-1000"
-          >
-            ❤️
-          </span>
-        ))}
+      {/* Floating Like GIFs (Hearts, Fire, Stars flying from bottom-right to TOP of screen) */}
+      <div className="pointer-events-none fixed inset-y-0 right-1.5 z-30 w-24 overflow-hidden">
+        {floatingHearts.map((h) => {
+          const gifUrl = h.gifUrl || LIKE_PARTICLE_GIFS[h.id % LIKE_PARTICLE_GIFS.length];
+          return (
+            <img
+              key={h.id}
+              src={gifUrl}
+              alt=""
+              aria-hidden="true"
+              style={{
+                right: `${Math.max(4, 14 + h.leftOffset)}px`,
+                ['--float-duration' as any]: `${h.speedMs ?? 2700}ms`,
+                ['--drift-x' as any]: `${h.driftX ?? 0}px`,
+                width: `${Math.round(38 * (h.scale ?? 1))}px`,
+                height: `${Math.round(38 * (h.scale ?? 1))}px`,
+              }}
+              className="vimore-like-float-top absolute bottom-20 object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.5)]"
+            />
+          );
+        })}
       </div>
 
       {/* Bottom Chat + Action Bar */}
@@ -504,6 +606,10 @@ export function LiveOverlaysAndChat({
             )}
             <input
               type="text"
+              autoCorrect="on"
+              autoComplete="on"
+              autoCapitalize="sentences"
+              spellCheck={true}
               value={commentInput}
               onChange={(e) => setCommentInput(e.target.value)}
               placeholder={isQaComment ? 'Ask a Q&A question...' : 'Add comment...'}

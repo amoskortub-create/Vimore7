@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { selectNextNetworkAd } from '@/lib/ads-network-server';
+import { getPublicRequestOrigin, selectNextNetworkAd } from '@/lib/ads-network-server';
 import { normalizeAppToken } from '@/lib/ads-network-shared';
 
 const PUBLIC_CORS_HEADERS: Record<string, string> = {
@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
       type: rawType,
       app,
       userId: userId || undefined,
-      origin: req.nextUrl.origin,
+      origin: getPublicRequestOrigin(req.headers, req.nextUrl.origin),
     });
 
     if (!ad) {

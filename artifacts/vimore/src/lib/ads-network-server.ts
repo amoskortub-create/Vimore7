@@ -5,6 +5,7 @@ import { COL } from './appwrite';
 import { DATABASE_ID, getAdminDatabases } from './appwrite-server';
 import {
   computeNetworkAdStatus,
+  isAdMediaVideo,
   matchesTargetApp,
   normalizeAppToken,
   sanitizeDestinationUrl,
@@ -87,11 +88,90 @@ export function invalidateAdsNetworkCache(): void {
   activeAdsCache = null;
 }
 
-export function normalizeExternalUrl(rawUrl: string | undefined | null, origin: string): string {
+function isInternalBindHost(host: string): boolean {
+  const lower = host.toLowerCase();
+  return (
+    !lower ||
+    lower.startsWith('0.0.0.0') ||
+    lower.startsWith('127.0.0.1') ||
+    lower.startsWith('localhost')
+  );
+}
+
+export function getPublicRequestOrigin(
+  headers: { get(name: string): string | null },
+  fallbackOrigin?: string
+): string {
+  const forwardedHost = (headers.get('x-forwarded-host') || '').split(',')[0]?.trim();
+  const hostHeader = (headers.get('host') || '').split(',')[0]?.trim();
+  const rawHost = forwardedHost || hostHeader;
+
+  if (rawHost && !isInternalBindHost(rawHost)) {
+    const forwardedProto = (headers.get('x-forwarded-proto') || '').split(',')[0]?.trim().toLowerCase();
+    const proto = forwardedProto === 'http' || forwardedProto === 'https' ? forwardedProto : 'https';
+    return `${proto}://${rawHost}`;
+  }
+
+  const envOrigin = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || '').trim().replace(/\/$/, '');
+  if (envOrigin && /^https?:\/\//i.test(envOrigin)) {
+    try {
+      const parsed = new URL(envOrigin);
+      if (!isInternalBindHost(parsed.host)) {
+        return parsed.origin;
+      }
+    } catch {
+      // ignore invalid env URL
+    }
+  }
+
+  if (fallbackOrigin && /^https?:\/\//i.test(fallbackOrigin)) {
+    try {
+      const parsed = new URL(fallbackOrigin);
+      if (!isInternalBindHost(parsed.host)) {
+        return parsed.origin;
+      }
+    } catch {
+      // ignore invalid fallback
+    }
+  }
+
+  if (rawHost && !rawHost.startsWith('0.0.0.0')) {
+    return `http://${rawHost}`;
+  }
+
+  return 'https://vimore.cfd';
+}
+
+function toSameOriginFilePath(rawUrl: string): string | null {
+  const proxyMatch = rawUrl.match(/\/api\/file\/([^/]+)\/([^/?#]+)(\?[^#]*)?/i);
+  if (proxyMatch) {
+    return `/api/file/${encodeURIComponent(decodeURIComponent(proxyMatch[1]))}/${encodeURIComponent(decodeURIComponent(proxyMatch[2]))}${proxyMatch[3] || ''}`;
+  }
+  const appwriteMatch = rawUrl.match(/\/storage\/buckets\/([^/]+)\/files\/([^/?#]+)/i);
+  if (appwriteMatch) {
+    return `/api/file/${encodeURIComponent(decodeURIComponent(appwriteMatch[1]))}/${encodeURIComponent(decodeURIComponent(appwriteMatch[2]))}`;
+  }
+  return null;
+}
+
+export function normalizeExternalUrl(
+  rawUrl: string | undefined | null,
+  origin: string,
+  options?: { keepRelative?: boolean }
+): string {
   const val = String(rawUrl || '').trim();
   if (!val) return '';
+
+  const internalFilePath = toSameOriginFilePath(val);
+  if (internalFilePath) {
+    if (options?.keepRelative) {
+      return internalFilePath;
+    }
+    return `${origin.replace(/\/$/, '')}${internalFilePath}`;
+  }
+
   if (val.startsWith('/')) {
-    return `${origin.replace(/\/$/, '')}${val}`;
+    return options?.keepRelative ? val : `${origin.replace(/\/$/, '')}${val}`;
   }
   return val;
 }
@@ -380,13 +460,18 @@ export async function selectNextNetworkAd(params: {
 
   picked.last_served_at = new Date(nowMs).toISOString();
 
-  const resolvedImageUrl = normalizeExternalUrl(picked.image_url, params.origin);
+  const rawImage =
+    String(picked.image_url || '').trim() ||
+    (picked.image_id ? `/api/file/post_media/${encodeURIComponent(picked.image_id)}` : '');
+  const resolvedImageUrl = normalizeExternalUrl(rawImage, params.origin, {
+    keepRelative: appToken === 'vimore',
+  });
   const resolvedDest = sanitizeDestinationUrl(picked.destination_url);
   const resolvedDestinationUrl =
     appToken === 'vimore' && resolvedDest.startsWith('https://vimore.cfd/')
       ? resolvedDest.replace('https://vimore.cfd', '')
       : resolvedDest.startsWith('/')
-      ? normalizeExternalUrl(resolvedDest, params.origin)
+      ? normalizeExternalUrl(resolvedDest, params.origin, { keepRelative: appToken === 'vimore' })
       : resolvedDest;
 
   return {
@@ -395,6 +480,7 @@ export async function selectNextNetworkAd(params: {
     title: picked.title,
     description: picked.description,
     image_url: resolvedImageUrl,
+    media_type: isAdMediaVideo(resolvedImageUrl) ? ('video' as const) : ('image' as const),
     button_text: picked.button_text || 'Learn More',
     destination_url: resolvedDestinationUrl,
     show_after_sec: Number(picked.show_after_sec ?? 0),
@@ -620,6 +706,7 @@ export function formatNetworkAdForDashboard(doc: NetworkAdDoc) {
     title: doc.title,
     description: doc.description,
     image_url: doc.image_url || '',
+    media_type: isAdMediaVideo(doc.image_url) ? ('video' as const) : ('image' as const),
     destination_type: doc.destination_type,
     destination_url: doc.destination_url,
     button_text: doc.button_text,

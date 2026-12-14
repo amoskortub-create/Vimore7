@@ -15,6 +15,7 @@ export interface LargeUploadOptions {
   chunkSize?: number;
   initialOffset?: number;
   onChunkUploaded?: (nextOffset: number, resolvedFileId: string) => void;
+  skipImageOptimization?: boolean;
 }
 
 export async function optimizeAndBufferImage(
@@ -110,7 +111,7 @@ export async function uploadLargeViaClient(
 
   try {
     const isVideo = isVideoUploadFile(file) || bucketId === BUCKET.REEL_MEDIA;
-    const preparedFile = !isVideo && file.type.startsWith('image/')
+    const preparedFile = !isVideo && !opts?.skipImageOptimization && file.type.startsWith('image/')
       ? await optimizeAndBufferImage(file)
       : file;
 

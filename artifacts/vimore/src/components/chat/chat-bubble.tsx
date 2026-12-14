@@ -53,6 +53,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { aiTranslatePostAction } from "@/app/actions/ai";
 import { CallLogCard, parseCallLogText } from "./call-log-card";
+import { OfflineGifImage } from "@/components/shared/offline-gif";
+import { resolveGifRenderUrl } from "@/lib/vimore-gifs";
 
 interface LinkPreview {
   title: string;
@@ -77,7 +79,7 @@ interface ChatBubbleProps {
   text?: string;
   time: string;
   status?: "sent" | "delivered" | "read";
-  type?: "text" | "photo" | "video" | "link" | "voice" | "tag" | "workspace" | "post";
+  type?: "text" | "photo" | "video" | "link" | "voice" | "tag" | "workspace" | "post" | "gif";
   isGroupCall?: boolean;
   mediaUrl?: string;
   voiceDuration?: string;
@@ -279,6 +281,8 @@ export function ChatBubble({
     triggerHaptic(10);
     if (type === 'photo') {
       setSelectedImageUrl(mediaUrl);
+    } else if (type === 'gif') {
+      setSelectedImageUrl(resolveGifRenderUrl(mediaUrl));
     } else if (type === 'video') {
       setSelectedVideoUrl(mediaUrl);
     }
@@ -405,7 +409,7 @@ export function ChatBubble({
             : isMe
               ? "bg-primary text-white rounded-2xl rounded-tr-none"
               : "bg-white dark:bg-card text-foreground rounded-2xl rounded-tl-none border border-primary/5",
-          (type === "photo" || type === "video" || type === "workspace") && "p-1 pb-0",
+          (type === "photo" || type === "video" || type === "gif" || type === "workspace") && "p-1 pb-0",
         )}>
           {isMe && (
             <div className="absolute top-1 right-1 z-20 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -459,12 +463,12 @@ export function ChatBubble({
                   </span>
                   <span className={cn("text-xs truncate leading-snug opacity-70", isMe ? "text-white" : "text-foreground")}>
                     {replyToType && replyToType !== 'text'
-                      ? (replyToType === 'voice' ? '🎙 Voice message' : replyToType === 'photo' ? '🖼 Photo' : replyToType === 'video' ? '🎥 Video' : `📎 ${replyToType}`)
+                      ? (replyToType === 'voice' ? '🎙 Voice message' : replyToType === 'photo' ? '🖼 Photo' : replyToType === 'video' ? '🎥 Video' : replyToType === 'gif' ? '🎞 GIF' : `📎 ${replyToType}`)
                       : (replyToText || '…')}
                   </span>
                 </div>
                 {replyToType === 'voice' && <MicIcon className={cn("h-3.5 w-3.5 shrink-0 self-center opacity-50", isMe ? "text-white" : "text-primary")} />}
-                {replyToType === 'photo' && <ImageIcon className={cn("h-3.5 w-3.5 shrink-0 self-center opacity-50", isMe ? "text-white" : "text-primary")} />}
+                {(replyToType === 'photo' || replyToType === 'gif') && <ImageIcon className={cn("h-3.5 w-3.5 shrink-0 self-center opacity-50", isMe ? "text-white" : "text-primary")} />}
                 {replyToType === 'video' && <VideoIcon className={cn("h-3.5 w-3.5 shrink-0 self-center opacity-50", isMe ? "text-white" : "text-primary")} />}
               </button>
             )}
@@ -587,6 +591,19 @@ export function ChatBubble({
                     </div>
                   </button>
                 )}
+              </div>
+            )}
+
+            {!isViewOnce && type === "gif" && mediaUrl && (
+              <div
+                className="relative rounded-xl overflow-hidden mb-1 bg-secondary/20 cursor-pointer"
+                onClick={handleMediaClick}
+              >
+                <OfflineGifImage
+                  src={mediaUrl}
+                  alt={text || "ViMore GIF"}
+                  className="w-full max-w-[260px] max-h-[260px] object-contain"
+                />
               </div>
             )}
 
@@ -775,6 +792,10 @@ export function ChatBubble({
                     <textarea
                       value={editText}
                       onChange={e => setEditText(e.target.value)}
+                      autoCorrect="on"
+                      autoComplete="on"
+                      autoCapitalize="sentences"
+                      spellCheck={true}
                       className={cn(
                         "w-full min-h-[60px] resize-none rounded-xl p-2 text-sm font-medium leading-relaxed focus:outline-none",
                         isMe ? "bg-white/10 text-white placeholder:text-white/40" : "bg-secondary/40 text-foreground"
@@ -824,7 +845,7 @@ export function ChatBubble({
             {!callLog && <div className={cn(
               "flex items-center justify-end gap-1.5 px-3 pb-2",
               isMe ? "text-white/60" : "text-muted-foreground",
-              (type === "photo" || type === "video") && !text && "absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/40 backdrop-blur-md text-white/80",
+              (type === "photo" || type === "video" || type === "gif") && !text && "absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/40 backdrop-blur-md text-white/80",
             )}>
               <span className="text-[9px] font-bold uppercase tracking-wider">{time}</span>
               {isMe && settings.showReadReceipts && seenByAvatars.length > 0 && (

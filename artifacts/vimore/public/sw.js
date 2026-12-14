@@ -67,9 +67,10 @@ function isMediaUrl(url) {
     const lower  = parsed.pathname.toLowerCase().split('?')[0];
     const host   = parsed.hostname;
     if (MEDIA_EXTENSIONS.some(ext => lower.endsWith(ext))) return true;
-    if (lower.startsWith('/api/file/')) return true;
+    if (lower.startsWith('/api/file/') || lower.startsWith('/api/gifs/image')) return true;
     if (APPWRITE_FILE_PATTERNS.some(p => lower.includes(p)))  return true;
     if (host === 'picsum.photos') return true;
+    if (host === 'drive.google.com' || host.endsWith('.googleusercontent.com')) return true;
     if (host.includes('appwrite.io') || host.includes('appwrite.cloud')) return true;
     return false;
   } catch { return false; }

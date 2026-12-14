@@ -76,6 +76,10 @@ export interface LiveTopGifter {
   avatar: string;
   totalCredits: number;
   giftCount: number;
+  lastGiftId?: string;
+  lastGiftName?: string;
+  lastGiftEmoji?: string;
+  topGiftCost?: number;
 }
 
 export function aggregateTopGifters(gifts: any[], limit = 3): LiveTopGifter[] {
@@ -85,9 +89,18 @@ export function aggregateTopGifters(gifts: any[], limit = 3): LiveTopGifter[] {
     if (!uid) continue;
     const prev = byUser.get(uid);
     const cost = Number(g.credit_cost || 0);
+    const giftId = g.gift_id ? String(g.gift_id) : undefined;
+    const giftName = g.gift_name ? String(g.gift_name) : undefined;
+    const giftEmoji = g.gift_emoji ? String(g.gift_emoji) : undefined;
     if (prev) {
       prev.totalCredits = Math.round((prev.totalCredits + cost) * 100) / 100;
       prev.giftCount += 1;
+      if (cost >= Number(prev.topGiftCost || 0) || !prev.lastGiftName) {
+        prev.topGiftCost = cost;
+        if (giftId) prev.lastGiftId = giftId;
+        if (giftName) prev.lastGiftName = giftName;
+        if (giftEmoji) prev.lastGiftEmoji = giftEmoji;
+      }
     } else {
       byUser.set(uid, {
         userId: uid,
@@ -96,6 +109,10 @@ export function aggregateTopGifters(gifts: any[], limit = 3): LiveTopGifter[] {
         avatar: String(g.sender_avatar || ''),
         totalCredits: cost,
         giftCount: 1,
+        lastGiftId: giftId,
+        lastGiftName: giftName,
+        lastGiftEmoji: giftEmoji,
+        topGiftCost: cost,
       });
     }
   }

@@ -349,7 +349,7 @@ export default function MenuPage() {
               <div className="max-w-xl mx-auto space-y-6 animate-in slide-in-from-bottom-4">
                 <div className="space-y-2">
                   <label className="text-[10px] font-black uppercase tracking-widest text-white/40 ml-1">Subject</label>
-                  <input value={ticketSubject} onChange={e => setTicketSubject(e.target.value)} placeholder="Describe your issue..." className="w-full h-14 bg-white/5 border border-white/10 rounded-2xl px-5 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-primary/40 placeholder:text-white/20" />
+                  <input type="text" autoCorrect="on" autoComplete="on" autoCapitalize="sentences" spellCheck={true} value={ticketSubject} onChange={e => setTicketSubject(e.target.value)} placeholder="Describe your issue..." className="w-full h-14 bg-white/5 border border-white/10 rounded-2xl px-5 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-primary/40 placeholder:text-white/20" />
                 </div>
                 <div className="space-y-2">
                   <label className="text-[10px] font-black uppercase tracking-widest text-white/40 ml-1">Category</label>
@@ -361,7 +361,7 @@ export default function MenuPage() {
                 </div>
                 <div className="space-y-2">
                   <label className="text-[10px] font-black uppercase tracking-widest text-white/40 ml-1">Message</label>
-                  <textarea value={ticketMessage} onChange={e => setTicketMessage(e.target.value)} placeholder="Provide details about your issue..." rows={5} className="w-full bg-white/5 border border-white/10 rounded-2xl px-5 py-4 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-primary/40 resize-none placeholder:text-white/20" />
+                  <textarea autoCorrect="on" autoComplete="on" autoCapitalize="sentences" spellCheck={true} value={ticketMessage} onChange={e => setTicketMessage(e.target.value)} placeholder="Provide details about your issue..." rows={5} className="w-full bg-white/5 border border-white/10 rounded-2xl px-5 py-4 text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-primary/40 resize-none placeholder:text-white/20" />
                 </div>
                 <Button
                   className={cn("w-full h-16 rounded-[2rem] font-black italic uppercase tracking-[0.3em] text-lg transition-all gap-3", ticketSubject && ticketMessage && !isSubmittingTicket ? "bg-primary text-white shadow-2xl shadow-primary/20" : "bg-white/5 text-white/20 cursor-not-allowed")}

@@ -420,7 +420,7 @@ export function ChatWindow({ contact, onBack }: ChatWindowProps) {
     }
   };
 
-  const handleSend = async (text: string, options?: { isViewOnce?: boolean; isWorkspace?: boolean; mediaUrl?: string; mediaType?: 'photo' | 'video' | 'voice'; duration?: string; file?: File }) => {
+  const handleSend = async (text: string, options?: { isViewOnce?: boolean; isWorkspace?: boolean; mediaUrl?: string; mediaType?: 'photo' | 'video' | 'voice' | 'gif'; duration?: string; file?: File; gifName?: string }) => {
     triggerHaptic(10);
 
     // ── Voice messages: show bubble instantly, upload in background ──────────
@@ -785,7 +785,7 @@ export function ChatWindow({ contact, onBack }: ChatWindowProps) {
                     <span className="text-[10px] font-black uppercase tracking-widest text-primary truncate">{replyingTo.senderName}</span>
                     <span className="text-xs text-muted-foreground truncate">
                       {replyingTo.type !== 'text' 
-                        ? (replyingTo.type === 'voice' ? '🎙 Voice message' : replyingTo.type === 'photo' ? '🖼 Photo' : replyingTo.type === 'video' ? '🎥 Video' : `📎 ${replyingTo.type}`)
+                        ? (replyingTo.type === 'voice' ? '🎙 Voice message' : replyingTo.type === 'photo' ? '🖼 Photo' : replyingTo.type === 'video' ? '🎥 Video' : replyingTo.type === 'gif' ? '🎞 GIF' : `📎 ${replyingTo.type}`)
                         : replyingTo.text}
                     </span>
                   </div>

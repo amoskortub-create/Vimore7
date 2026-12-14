@@ -133,13 +133,15 @@ export function GlobalRealtimeListener() {
 
           if (clusterId && isUserMember) {
             const rawText =
-              payload.text
-                ? String(payload.text).slice(0, 80)
-                : payload.type === 'voice'
-                  ? '🎤 Voice message'
-                  : payload.media_url
-                    ? '📷 Media'
-                    : 'New message';
+              payload.type === 'gif'
+                ? '🎞 GIF'
+                : payload.text
+                  ? String(payload.text).slice(0, 80)
+                  : payload.type === 'voice'
+                    ? '🎤 Voice message'
+                    : payload.media_url
+                      ? '📷 Media'
+                      : 'New message';
             const timeStr = payload.$createdAt ? formatTimeAgo(payload.$createdAt) : 'Just now';
 
             // Build the incoming message object
@@ -155,6 +157,9 @@ export function GlobalRealtimeListener() {
                 incomingMediaId,
               )
               : (payload.media_url ? toProxyUrl(payload.media_url) : undefined);
+            if (payload.type === 'gif' && incomingMediaUrl && typeof window !== 'undefined') {
+              import('@/lib/offline-cache').then(({ cacheGifOffline }) => cacheGifOffline(incomingMediaUrl)).catch(() => {});
+            }
             const incomingMsg = {
               $id: payload.$id || `msg_${Date.now()}`,
               sender: 'them' as const,
@@ -411,8 +416,13 @@ export function GlobalRealtimeListener() {
         );
         if (!isConnection && !isClusterMember) return;
 
-        const isOnline: boolean   = payload.is_online   ?? false;
+        const rawOnline: boolean = payload.is_online === true;
         const lastSeenAt: string | null = payload.last_seen_at ?? null;
+        const lastSeenMs = lastSeenAt ? Date.parse(lastSeenAt) : NaN;
+        const isOnline =
+          rawOnline &&
+          Number.isFinite(lastSeenMs) &&
+          Date.now() - lastSeenMs <= 90_000;
 
         // Always update the global online set (used for group active status)
         updateUserOnlineStatusRef.current(changedUserId, isOnline);

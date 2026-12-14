@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useSearchParams } from "next/navigation";
 import { NativeAdNode } from "@/components/ad/native-ad-node";
 import { databases, DATABASE_ID, COL, Query, getFileUrl, BUCKET, avatarFallback } from "@/lib/appwrite";
+import { hasFreshPresence } from "@/lib/presence";
 import { 
   Users, 
   UserPlus, 
@@ -62,7 +63,7 @@ function FriendsPageContent() {
   const pageMultiplier = tier === 'lite' ? 4 : tier === 'standard' ? 6 : 10;
   const friendsPageLimit = adaptiveFeedPageSize(tier) * pageMultiplier;
   const requestsPageLimit = Math.max(10, Math.floor(friendsPageLimit / 2));
-  const { connections = [], isFriend, isRequestSent, isRequestReceived, sendFriendRequest, confirmFriendRequest, cancelFriendRequest, unfriendUser, currentUser, friendUsernames, followerUsernames, isLoading, isOffline, posts, triggerHaptic } = usePosts();
+  const { connections = [], isFriend, isRequestSent, isRequestReceived, sendFriendRequest, confirmFriendRequest, cancelFriendRequest, unfriendUser, currentUser, friendUsernames, followerUsernames, isLoading, isOffline, settings, posts, triggerHaptic } = usePosts();
   const { t } = useTranslation();
   const { toast } = useToast();
   const searchParams = useSearchParams();
@@ -107,12 +108,13 @@ function FriendsPageContent() {
         followers: doc.followers_count || doc.followers || 0,
         category: doc.category || 'CREATOR',
         isVerified: doc.is_verified || false,
-        isOnline: doc.is_online || false,
+        isOnline: hasFreshPresence(doc.is_online, doc.last_seen_at),
+        lastSeenAt: doc.last_seen_at || null,
       }));
       setDiscoveryUsers(mapped);
       saveCache(OFFLINE_KEYS.FRIENDS_DISCOVERY, mapped, 50);
     } catch { }
-  }, [currentUser]);
+  }, [currentUser, friendsPageLimit]);
 
   const fetchPendingRequests = useCallback(async () => {
     if (!currentUser) return;
@@ -150,11 +152,13 @@ function FriendsPageContent() {
         $id: doc.$id, username: doc.username, name: doc.name || doc.username,
         avatar: doc.avatar_id ? getFileUrl(BUCKET.AVATARS, doc.avatar_id) : (doc.avatar || doc.avatar_url || avatarFallback(doc.name || doc.username || 'U')),
         followers: doc.followers_count || doc.followers || 0, category: doc.category || 'CREATOR', isVerified: doc.is_verified || false,
+        isOnline: hasFreshPresence(doc.is_online, doc.last_seen_at),
+        lastSeenAt: doc.last_seen_at || null,
       }));
       setConfirmReceivedUsers(mapped);
       saveCache(OFFLINE_KEYS.FRIENDS_CONFIRM, mapped, 50);
     } catch { }
-  }, [currentUser]);
+  }, [currentUser, friendsPageLimit]);
 
   useEffect(() => {
     if (activeTab !== 'add') { if (discoveryIntervalRef.current) { clearInterval(discoveryIntervalRef.current); discoveryIntervalRef.current = null; } return; }
@@ -229,7 +233,7 @@ function FriendsPageContent() {
     if (isOffline || friendsList.length === 0) return;
     const toCache = friendsList.slice(0, 100).map((c: any) => ({
       $id: c.$id, username: c.username, name: c.name, avatar: c.avatar,
-      isVerified: c.isVerified, isOnline: c.isOnline, followers: c.followers || 0, category: c.category || 'CREATOR',
+      isVerified: c.isVerified, isOnline: c.isOnline, lastSeenAt: c.lastSeenAt || null, followers: c.followers || 0, category: c.category || 'CREATOR',
     }));
     saveCache(OFFLINE_KEYS.FRIENDS, toCache, 100);
   }, [friendsList, isOffline]);
@@ -481,6 +485,7 @@ function FriendsPageContent() {
                 const sent = isRequestSent(user.username);
                 const isPlaying = playingPreview === user.username;
                 const isConfirmTab = activeTab === 'confirm';
+                const userIsOnline = !isOffline && !settings?.isGhostMode && hasFreshPresence(user.isOnline, user.lastSeenAt);
 
                 return (
                   <div
@@ -493,12 +498,12 @@ function FriendsPageContent() {
                       <div className="relative shrink-0">
                         <div className={cn(
                           "absolute -inset-1 rounded-full blur-sm opacity-0 transition-all duration-500",
-                          user.isOnline && "opacity-60 bg-primary/40"
+                          userIsOnline && "opacity-60 bg-primary/40"
                         )} />
                         <div className="relative">
                           <Avatar className={cn(
                             "h-14 w-14 border-2 shadow-md transition-all",
-                            user.isOnline ? "border-primary/60" : "border-white/20 group-hover:border-primary/30"
+                            userIsOnline ? "border-primary/60" : "border-white/20 group-hover:border-primary/30"
                           )}>
                             <AvatarImage src={getAdaptivePreview(user.avatar, 'avatar', tier) || user.avatar} />
                             <AvatarFallback className="font-black text-sm">{(user.name || '?')[0]}</AvatarFallback>
@@ -517,7 +522,7 @@ function FriendsPageContent() {
                         {friend && (
                           <div className="absolute -bottom-1 -right-1 bg-primary text-white text-[7px] font-black uppercase px-1.5 py-0.5 rounded-full border-2 border-white dark:border-[#050505] shadow">Friend</div>
                         )}
-                        {user.isOnline && !friend && (
+                        {userIsOnline && !friend && (
                           <div className="absolute -bottom-1 -right-1 h-4 w-4 bg-emerald-500 rounded-full border-2 border-white dark:border-[#050505]" />
                         )}
                       </div>

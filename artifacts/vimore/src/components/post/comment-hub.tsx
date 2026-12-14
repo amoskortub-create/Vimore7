@@ -14,6 +14,7 @@ import {
   Zap,
   Trash2,
   Clock,
+  Smile,
 } from "lucide-react";
 import {
   Sheet,
@@ -31,6 +32,16 @@ import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { cn } from "@/lib/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
+import { GifPickerSheet } from "@/components/shared/gif-picker-sheet";
+import { OfflineGifImage } from "@/components/shared/offline-gif";
+import {
+  formatGifCommentText,
+  getGifDisplayLabel,
+  parseGifCommentText,
+  type VimoreGifItem,
+} from "@/lib/vimore-gifs";
+
+const QUICK_COMMENT_EMOJIS = ["😂", "🔥", "❤️", "😍", "👏", "👍", "🙏", "🎉", "🇱🇷", "💯"];
 
 interface CommentNodeProps {
   comment: PostComment;
@@ -41,11 +52,12 @@ interface CommentNodeProps {
 }
 
 export function CommentNode({ comment, postId, onReply, allComments = [], level = 0 }: CommentNodeProps) {
-  const { triggerHaptic } = usePosts();
+  const { triggerHaptic, setSelectedImageUrl } = usePosts();
   const { t } = useTranslation();
   const { tier } = useNetwork();
   const [isLiked, setIsLiked] = useState(false);
   const [showReplies, setShowReplies] = useState(true);
+  const parsedGif = useMemo(() => parseGifCommentText(comment.text), [comment.text]);
 
   const replies = useMemo(() => 
     allComments.filter(c => c.parentId === comment.$id),
@@ -74,9 +86,27 @@ export function CommentNode({ comment, postId, onReply, allComments = [], level 
             <span className="text-[9px] text-muted-foreground uppercase font-black tracking-tighter">{comment.time === "Just now" ? t('post_now') : comment.time}</span>
           </div>
           
-          <p className="text-sm leading-relaxed text-foreground/90 bg-secondary/20 p-3 rounded-2xl rounded-tl-none border border-white/5 shadow-sm">
-            {comment.text}
-          </p>
+          {parsedGif.isGif ? (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(10);
+                setSelectedImageUrl(parsedGif.fileUrl);
+              }}
+              aria-label={`View ${getGifDisplayLabel(parsedGif.name)} GIF fullscreen`}
+              className="block rounded-2xl overflow-hidden border border-primary/15 bg-secondary/20 shadow-sm hover:opacity-95 transition-all active:scale-[0.99]"
+            >
+              <OfflineGifImage
+                src={parsedGif.fileUrl}
+                alt={getGifDisplayLabel(parsedGif.name)}
+                className="w-full max-w-[260px] max-h-[260px] object-contain"
+              />
+            </button>
+          ) : (
+            <p className="text-sm leading-relaxed text-foreground/90 bg-secondary/20 p-3 rounded-2xl rounded-tl-none border border-white/5 shadow-sm">
+              {comment.text}
+            </p>
+          )}
           
           <div className="flex items-center gap-6 pt-1">
             <button 
@@ -135,6 +165,8 @@ export function CommentHub() {
   const { toast } = useToast();
   const [text, setText] = useState("");
   const [replyingTo, setReplyingTo] = useState<PostComment | null>(null);
+  const [isGifPickerOpen, setIsGifPickerOpen] = useState(false);
+  const [showEmojiBar, setShowEmojiBar] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollBottomRef = useRef<HTMLDivElement>(null);
 
@@ -176,8 +208,25 @@ export function CommentHub() {
         await addComment(activeCommentPostId, currentText);
       }
       setReplyingTo(null);
+      setShowEmojiBar(false);
     } catch (e) {
       setText(currentText);
+      toast({ variant: "destructive", title: "Sync Failed" });
+    }
+  };
+
+  const handleSendGif = async (gif: VimoreGifItem) => {
+    if (!activeCommentPostId) return;
+    triggerHaptic(20);
+    const gifText = formatGifCommentText(gif);
+    try {
+      if (replyingTo) {
+        await addReply(activeCommentPostId, replyingTo.$id, gifText);
+      } else {
+        await addComment(activeCommentPostId, gifText);
+      }
+      setReplyingTo(null);
+    } catch {
       toast({ variant: "destructive", title: "Sync Failed" });
     }
   };
@@ -255,30 +304,84 @@ export function CommentHub() {
               </div>
             )}
             
-            <div className="relative group">
-              <Input 
-                ref={inputRef}
-                placeholder={replyingTo ? `${t('comm_reply')}...` : t('comm_sync_reaction')}
-                className="h-14 pl-6 pr-14 bg-secondary/40 border-none rounded-2xl focus-visible:ring-primary/20 text-sm font-medium shadow-inner transition-all focus-visible:bg-secondary/60"
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-              />
-              <Button 
-                size="icon" 
+            {showEmojiBar && (
+              <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-2xl bg-secondary/40 overflow-x-auto no-scrollbar">
+                {QUICK_COMMENT_EMOJIS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => {
+                      setText((prev) => `${prev}${emoji}`);
+                      inputRef.current?.focus();
+                    }}
+                    className="h-8 w-8 rounded-xl hover:bg-primary/10 flex items-center justify-center text-lg shrink-0 transition-transform active:scale-90"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="relative flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Emoji"
+                onClick={() => {
+                  triggerHaptic(5);
+                  setShowEmojiBar((prev) => !prev);
+                }}
                 className={cn(
-                  "absolute right-2 top-1/2 -translate-y-1/2 h-10 w-10 rounded-xl transition-all",
-                  text.trim() ? "bg-primary text-white shadow-lg" : "bg-white/10 text-muted-foreground opacity-20"
+                  "h-11 w-10 rounded-2xl shrink-0",
+                  showEmojiBar ? "bg-primary/10 text-primary" : "bg-secondary/40 text-muted-foreground hover:text-primary"
                 )}
-                disabled={!text.trim()}
-                onClick={handleSend}
               >
-                <Send className="h-4 w-4 fill-current" />
+                <Smile className="h-5 w-5" />
               </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  triggerHaptic(5);
+                  setIsGifPickerOpen(true);
+                }}
+                aria-label="Open GIF picker"
+                className="h-11 px-3 rounded-2xl shrink-0 bg-secondary/40 text-xs font-black tracking-wider text-primary hover:bg-primary/10"
+              >
+                GIF
+              </Button>
+              <div className="relative flex-1 group">
+                <Input 
+                  ref={inputRef}
+                  placeholder={replyingTo ? `${t('comm_reply')}...` : t('comm_sync_reaction')}
+                  className="h-14 pl-5 pr-14 bg-secondary/40 border-none rounded-2xl focus-visible:ring-primary/20 text-sm font-medium shadow-inner transition-all focus-visible:bg-secondary/60"
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+                />
+                <Button 
+                  size="icon" 
+                  className={cn(
+                    "absolute right-2 top-1/2 -translate-y-1/2 h-10 w-10 rounded-xl transition-all",
+                    text.trim() ? "bg-primary text-white shadow-lg" : "bg-white/10 text-muted-foreground opacity-20"
+                  )}
+                  disabled={!text.trim()}
+                  onClick={handleSend}
+                >
+                  <Send className="h-4 w-4 fill-current" />
+                </Button>
+              </div>
             </div>
           </div>
         </div>
       </SheetContent>
+      <GifPickerSheet
+        open={isGifPickerOpen}
+        onOpenChange={setIsGifPickerOpen}
+        onSelect={handleSendGif}
+        title="Comment with a GIF"
+      />
     </Sheet>
   );
 }

@@ -166,6 +166,11 @@ export function ChatList({ selectedId, onSelect }: ChatListProps) {
         <div className="relative mb-4">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <input
+            type="search"
+            autoCorrect="on"
+            autoComplete="on"
+            autoCapitalize="sentences"
+            spellCheck={true}
             placeholder="Search conversations..."
             className="w-full h-11 pl-10 pr-4 bg-secondary/40 dark:bg-white/5 border border-transparent focus:border-primary/30 rounded-2xl text-sm outline-none transition-all placeholder:text-muted-foreground/60 focus:bg-secondary/60"
             value={searchQuery}

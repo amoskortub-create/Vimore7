@@ -115,6 +115,10 @@ function RecoveryContent() {
                     onChange={(e) => setPassword(e.target.value)}
                     className="h-14 bg-white/5 border-none rounded-xl text-white font-bold"
                     placeholder="••••••••"
+                    autoComplete="new-password"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     required
                   />
                   <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-white/20 hover:text-white transition-colors">
@@ -130,6 +134,10 @@ function RecoveryContent() {
                   onChange={(e) => setConfirm(e.target.value)}
                   className="h-14 bg-white/5 border-none rounded-xl text-white font-bold"
                   placeholder="••••••••"
+                  autoComplete="new-password"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   required
                 />
               </div>

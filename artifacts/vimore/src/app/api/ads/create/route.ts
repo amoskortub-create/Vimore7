@@ -5,6 +5,7 @@ import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
 import {
   ensureAdsNetworkSchema,
   formatNetworkAdForDashboard,
+  getPublicRequestOrigin,
   invalidateAdsNetworkCache,
   type NetworkAdDoc,
 } from '@/lib/ads-network-server';
@@ -70,13 +71,33 @@ export async function POST(req: NextRequest) {
       ? [body.adType]
       : [];
 
-    const adTypes = Array.from(new Set(rawTypes.filter(isNetworkAdType))) as NetworkAdType[];
-    if (adTypes.length === 0) {
+    const parsedTypes = Array.from(new Set(rawTypes.filter(isNetworkAdType))) as NetworkAdType[];
+
+    // Fullscreen Pop-up Ads are included free inside Ads Bundle (75 Credits/day), never charged separately
+    if (parsedTypes.includes('popup_api')) {
       return NextResponse.json(
-        { error: 'Please select at least one Push or Pop-up Ad type.' },
+        {
+          error:
+            'Fullscreen Pop-up Ads are included inside the Ads Bundle (75 Credits/day) and are not sold separately.',
+        },
         { status: 400 }
       );
     }
+
+    const isInAppPushPlan =
+      body.plan === 'in_app_push' ||
+      parsedTypes.includes('push_vimore') ||
+      parsedTypes.includes('push_api');
+
+    if (!isInAppPushPlan) {
+      return NextResponse.json(
+        { error: 'Please select In-App Push or Ads Bundle.' },
+        { status: 400 }
+      );
+    }
+
+    // Option 2: IN-APP PUSH covers BOTH ViMore + Other Apps for one 50 Credits/day payment
+    const adTypes: NetworkAdType[] = ['push_vimore', 'push_api'];
 
     const title = String(body.title || '').trim().slice(0, 60);
     const description = String(body.description || '').trim().slice(0, 140);
@@ -87,14 +108,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const imageUrl = sanitizeImageUrl(body.imageUrl);
-    const imageId = String(body.imageId || '').trim().slice(0, 64);
-    if (adTypes.includes('popup_api') && !imageUrl) {
-      return NextResponse.json(
-        { error: 'An ad image is required for Fullscreen Pop-up Ads.' },
-        { status: 400 }
-      );
+    const mediaType = String(body.mediaType || '').trim().toLowerCase() === 'video' ? 'video' : 'image';
+    let imageUrl = sanitizeImageUrl(body.imageUrl);
+    if (imageUrl && mediaType === 'video' && !/media_type=video/i.test(imageUrl)) {
+      imageUrl += imageUrl.includes('?') ? '&media_type=video' : '?media_type=video';
     }
+    const imageId = String(body.imageId || '').trim().slice(0, 64);
 
     const destinationTypeRaw = String(body.destinationType || 'url').trim() as AdDestinationType;
     const destinationType: AdDestinationType = VALID_DESTINATION_TYPES.has(destinationTypeRaw)
@@ -102,7 +121,11 @@ export async function POST(req: NextRequest) {
       : 'url';
     const destinationValue = String(body.destinationValue || '').trim().slice(0, 512);
     const destinationUrl = sanitizeDestinationUrl(
-      buildNetworkDestinationUrl(destinationType, destinationValue, req.nextUrl.origin)
+      buildNetworkDestinationUrl(
+        destinationType,
+        destinationValue,
+        getPublicRequestOrigin(req.headers, req.nextUrl.origin)
+      )
     );
 
     if (!destinationUrl) {
@@ -137,28 +160,27 @@ export async function POST(req: NextRequest) {
       ? Math.max(0, Math.min(3600, parsedShowAfter))
       : 0;
 
-    const daysRaw = Math.floor(Number(body.days ?? 1));
+    const daysRaw = Math.floor(Number(body.days ?? 5));
     const days = Number.isFinite(daysRaw)
       ? Math.max(NETWORK_AD_MIN_DAYS, Math.min(NETWORK_AD_MAX_DAYS, daysRaw))
-      : NETWORK_AD_MIN_DAYS;
+      : 5;
 
-    const perTypeRateMap: Record<NetworkAdType, number> = {
-      push_vimore: CREDIT_PRICES.pushVimorePerDay,
-      popup_api: CREDIT_PRICES.popupApiPerDay,
-      push_api: CREDIT_PRICES.pushApiPerDay,
-    };
-
-    const perTypeTotalCosts = adTypes.map((t) => roundCredits(perTypeRateMap[t] * days));
-    const totalCost = roundCredits(perTypeTotalCosts.reduce((s, c) => s + c, 0));
+    // ONE charge of 50 Credits/day covers BOTH push_vimore and push_api
+    const pushDailyRate = CREDIT_PRICES.inAppPushPerDay;
+    const totalCost = roundCredits(pushDailyRate * days);
+    const minBalanceRequired = Math.max(
+      totalCost,
+      Math.floor(Number(body.minBalanceRequired || 0))
+    );
 
     const currentBalance = getUserBalance(session.profileDoc);
-    if (currentBalance < totalCost) {
+    if (currentBalance < minBalanceRequired) {
       return NextResponse.json(
         {
           error: 'INSUFFICIENT_BALANCE',
           current: currentBalance,
-          required: totalCost,
-          message: `Insufficient Credits - Go to Credit Hub. Required: ${totalCost} Credits, available: ${currentBalance} Credits.`,
+          required: minBalanceRequired,
+          message: `Insufficient Credits - Go to Credit Hub. Required: ${minBalanceRequired} Credits, available: ${currentBalance} Credits.`,
         },
         { status: 400 }
       );
@@ -179,10 +201,12 @@ export async function POST(req: NextRequest) {
     const createdDocs: NetworkAdDoc[] = [];
 
     try {
-      for (const adType of adTypes) {
-        const creditsPerDay = perTypeRateMap[adType];
-        const creditsSpent = Math.round(creditsPerDay * days);
+      for (let i = 0; i < adTypes.length; i++) {
+        const adType = adTypes[i];
         const isVimorePush = adType === 'push_vimore';
+        // Attribute full spend to index 0 only so Analytics never double-counts 50 C/day as 100 C/day
+        const creditsPerDay = i === 0 ? pushDailyRate : 0;
+        const creditsSpent = i === 0 ? Math.round(totalCost) : 0;
 
         const doc = (await db.createDocument(DATABASE_ID, COL.ADS_NETWORK, ID.unique(), {
           user_id: session.authUser.$id,

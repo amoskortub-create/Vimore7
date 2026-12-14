@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState, useRef, useMemo, useEffect } from "react";
+import { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { MainNav } from "@/components/layout/main-nav";
 import { RightSidebar } from "@/components/layout/right-sidebar";
 import { PostCard } from "@/components/post/post-card";
@@ -47,6 +47,7 @@ import {
   BarChart2,
   CheckCircle2,
   Radio,
+  WifiOff,
 } from "lucide-react";
 import { UserListings } from "@/components/marketplace/UserListings";
 import Link from "next/link";
@@ -142,6 +143,7 @@ export default function MyProfilePage() {
   const [isLoadingOwnPosts, setIsLoadingOwnPosts] = useState(false);
   const [ownPostsCursor, setOwnPostsCursor] = useState<string | null>(null);
   const [hasMoreOwnPosts, setHasMoreOwnPosts] = useState(true);
+  const [ownPostsError, setOwnPostsError] = useState<string | null>(null);
   const ownPostsLoadMoreRef = useRef<HTMLDivElement>(null);
   const isLoadingOwnPostsRef = useRef(false);
 
@@ -215,9 +217,14 @@ export default function MyProfilePage() {
     setOwnProfilePosts([]);
     setOwnPostsCursor(null);
     setHasMoreOwnPosts(true);
+    setOwnPostsError(null);
     setIsLoadingOwnPosts(true);
     isLoadingOwnPostsRef.current = true;
-    fetchProfilePosts(currentUser.$id, null).then(({ posts, cursor, hasMore }) => {
+    fetchProfilePosts(currentUser.$id, null).then(({ posts, cursor, hasMore, error }) => {
+      if (error) {
+        setOwnPostsError(error);
+        return;
+      }
       setOwnProfilePosts(posts);
       setOwnPostsCursor(cursor);
       setHasMoreOwnPosts(hasMore);
@@ -286,13 +293,21 @@ export default function MyProfilePage() {
       `databases.${DATABASE_ID}.collections.${COL.POSTS}.documents`,
       (response) => {
         const payload = response.payload as any;
-        if (payload?.user_id === currentUser.$id) {
+        const isCreateOrDelete = Array.isArray(response.events) && response.events.some(
+          (e: string) => e.endsWith('.create') || e.endsWith('.delete')
+        );
+        if (payload?.user_id === currentUser.$id && isCreateOrDelete) {
           void fetchReels();
-          fetchProfilePosts(currentUser.$id, null).then(({ posts, cursor, hasMore }) => {
-            if (!cancelled) {
-              setOwnProfilePosts(posts);
-              setOwnPostsCursor(cursor);
-              setHasMoreOwnPosts(hasMore);
+          fetchProfilePosts(currentUser.$id, null).then(({ posts, cursor, hasMore, error }) => {
+            if (!cancelled && !error) {
+              setOwnProfilePosts(prev => {
+                const map = new Map(prev.map(p => [p.$id, p]));
+                for (const p of posts) map.set(p.$id, p);
+                const freshIds = new Set(posts.map(p => p.$id));
+                return [...posts, ...prev.filter(p => !freshIds.has(p.$id))];
+              });
+              setOwnPostsCursor(prev => prev || cursor);
+              setHasMoreOwnPosts(prev => prev && hasMore);
             }
           }).catch(() => {});
         }
@@ -340,29 +355,42 @@ export default function MyProfilePage() {
     fetchMedia();
   }, [currentUser?.$id]);
 
+  const loadMoreOwnPosts = useCallback(() => {
+    if (!hasMoreOwnPosts || isLoadingOwnPostsRef.current || !currentUser?.$id || !ownPostsCursor) return;
+    isLoadingOwnPostsRef.current = true;
+    setIsLoadingOwnPosts(true);
+    setOwnPostsError(null);
+    fetchProfilePosts(currentUser.$id, ownPostsCursor).then(({ posts, cursor, hasMore, error }) => {
+      if (error) {
+        setOwnPostsError(error);
+        return;
+      }
+      setOwnProfilePosts(prev => {
+        const existingIds = new Set(prev.map(p => p.$id));
+        const uniqueNew = posts.filter(p => !existingIds.has(p.$id));
+        return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
+      });
+      if (cursor) setOwnPostsCursor(cursor);
+      setHasMoreOwnPosts(hasMore);
+    }).catch(() => {
+      setOwnPostsError('No connection');
+    }).finally(() => {
+      setIsLoadingOwnPosts(false);
+      isLoadingOwnPostsRef.current = false;
+    });
+  }, [hasMoreOwnPosts, currentUser?.$id, ownPostsCursor, fetchProfilePosts]);
+
   useEffect(() => {
     const el = ownPostsLoadMoreRef.current;
-    if (!el) return;
+    if (!el || !hasMoreOwnPosts) return;
     const observer = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting && hasMoreOwnPosts && !isLoadingOwnPostsRef.current && currentUser?.$id) {
-        isLoadingOwnPostsRef.current = true;
-        setIsLoadingOwnPosts(true);
-        fetchProfilePosts(currentUser.$id, ownPostsCursor).then(({ posts, cursor, hasMore }) => {
-          setOwnProfilePosts(prev => {
-            const existingIds = new Set(prev.map(p => p.$id));
-            return [...prev, ...posts.filter(p => !existingIds.has(p.$id))];
-          });
-          setOwnPostsCursor(cursor);
-          setHasMoreOwnPosts(hasMore);
-        }).finally(() => {
-          setIsLoadingOwnPosts(false);
-          isLoadingOwnPostsRef.current = false;
-        });
+      if (entries[0].isIntersecting && hasMoreOwnPosts && !isLoadingOwnPostsRef.current && !ownPostsError) {
+        loadMoreOwnPosts();
       }
-    }, { threshold: 0.1, rootMargin: '300px' });
+    }, { threshold: 0.01, rootMargin: '150px' });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [ownProfilePosts, hasMoreOwnPosts, ownPostsCursor, currentUser?.$id, fetchProfilePosts]);
+  }, [ownProfilePosts.length, hasMoreOwnPosts, ownPostsError, loadMoreOwnPosts]);
 
   const handleSaveProfile = async () => {
     if (!currentUser) return;
@@ -610,22 +638,48 @@ export default function MyProfilePage() {
                       </div>
                     </div>
                   ))
+                ) : ownProfilePosts.length === 0 && ownPostsError ? (
+                  <div className="py-20 text-center flex flex-col items-center gap-2 text-amber-600 dark:text-amber-400">
+                    <WifiOff className="h-6 w-6" />
+                    <p className="font-bold text-sm">No connection</p>
+                  </div>
                 ) : ownProfilePosts.length === 0 ? (
                   <div className="py-20 text-center opacity-40"><p className="font-bold">No active vibes</p></div>
                 ) : (
                   <>
-                    {ownProfilePosts.map(post => <PostCard key={post.$id} {...post} />)}
-                    <div ref={ownPostsLoadMoreRef} className="h-4" />
+                    {ownProfilePosts.map((post, idx) => (
+                      <div
+                        key={post.$id}
+                        ref={idx === Math.max(0, ownProfilePosts.length - 2) && hasMoreOwnPosts ? ownPostsLoadMoreRef : undefined}
+                      >
+                        <PostCard {...post} />
+                      </div>
+                    ))}
                     {isLoadingOwnPosts && (
-                      Array.from({ length: 2 }).map((_, i) => (
-                        <div key={`skeleton-own-${i}`} className="rounded-2xl overflow-hidden bg-secondary/20 animate-pulse">
-                          <div className="aspect-[4/5] bg-secondary/30 w-full" />
-                          <div className="p-4 space-y-2">
-                            <div className="h-3 bg-secondary/30 rounded-full w-3/4" />
-                            <div className="h-3 bg-secondary/30 rounded-full w-1/2" />
-                          </div>
+                      <div className="py-5 flex items-center justify-center gap-2 text-muted-foreground">
+                        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                        <span className="text-xs font-bold">Loading more...</span>
+                      </div>
+                    )}
+                    {!isLoadingOwnPosts && ownPostsError && (
+                      <div className="py-5 flex flex-col items-center justify-center gap-1.5 text-center">
+                        <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+                          <WifiOff className="h-4 w-4" />
+                          <span className="text-xs font-bold">No connection</span>
                         </div>
-                      ))
+                        <button
+                          type="button"
+                          onClick={() => loadMoreOwnPosts()}
+                          className="text-[11px] font-bold text-primary hover:underline"
+                        >
+                          Tap to retry
+                        </button>
+                      </div>
+                    )}
+                    {!isLoadingOwnPosts && !hasMoreOwnPosts && !ownPostsError && (
+                      <div className="py-4 text-center text-xs font-bold text-muted-foreground/60">
+                        No more posts
+                      </div>
                     )}
                   </>
                 )}

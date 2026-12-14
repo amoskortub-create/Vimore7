@@ -179,7 +179,7 @@ const MAX_CACHED_POSTS = 15;
 export default function Home() {
   const router = useRouter();
   const { t } = useTranslation();
-  const { posts, campaigns, isLoading, initError, followingUsernames, followingUserIds, friendUsernames, seenPostIds, isAuthenticated, isOffline, currentUser, triggerHaptic, loadMoreFeed, hasMoreFeed, isFeedLoading, settings, blockedUsernames, mutedUserNames } = usePosts();
+  const { posts, campaigns, isLoading, initError, followingUsernames, followingUserIds, friendUsernames, seenPostIds, isAuthenticated, isOffline, currentUser, triggerHaptic, loadMoreFeed, hasMoreFeed, isFeedLoading, feedLoadError, settings, blockedUsernames, mutedUserNames } = usePosts();
   const { tier } = useNetwork();
   const { newFollowingPostsCount, clearNewPosts, uploadProgress } = useFeedSignal();
   const [isStoryModalOpen, setIsStoryModalOpen] = useState(false);
@@ -294,78 +294,16 @@ export default function Home() {
     return seededShuffle(boosted, feedSessionSeedRef.current + 2);
   }, [visiblePosts]);
 
-  // Regular posts only (excludes ads & boosted posts):
-  // - 80% from people the user is following (4 following : 1 non-following)
-  // - Cap user's own posts so the home feed isn't flooded with own posts
-  // - Random order per session using stable per-post random weights
+  // Keep posts strictly newest-first + appended order (no random re-sorting that jumps scrolled posts)
   const organicSorted = useMemo(() => {
-    const regular = visiblePosts.filter(p => !p.isBoosted && !p.isFeedAppend);
-    const appendedPosts = visiblePosts.filter(p => !p.isBoosted && p.isFeedAppend);
-    const allRegular = [...regular, ...appendedPosts];
-    allRegular.forEach(p => { if (!(p.$id in weights.current)) weights.current[p.$id] = Math.random(); });
-
-    const stableRandomSort = (arr: any[]) => [...arr].sort((a, b) => weights.current[a.$id] - weights.current[b.$id]);
-
-    const freshPosts = regular.filter(p => p.time === 'Just now').slice(0, 2);
-    const freshIds = new Set(freshPosts.map(p => p.$id));
-
-    const isOwnPost = (p: any) =>
-      Boolean(currentUser?.$id && p.user?.$id === currentUser.$id) ||
-      Boolean(currentUser?.username && p.user?.username === currentUser.username);
-
-    const isFollowedAuthor = (p: any) =>
-      !isOwnPost(p) && (
-        feedRelationsRef.current.following.has(p.user?.username) ||
-        feedRelationsRef.current.followingIds.has(p.user?.$id)
-      );
-
-    const pool = allRegular.filter(p => !freshIds.has(p.$id));
-    const ownRegularPool = stableRandomSort(pool.filter(p => isOwnPost(p)));
-    const otherPool = pool.filter(p => !isOwnPost(p));
-
-    const followingUnseen = stableRandomSort(otherPool.filter(p => isFollowedAuthor(p) && !sessionSeen.current.has(p.$id)));
-    const nonFollowingUnseen = stableRandomSort(otherPool.filter(p => !isFollowedAuthor(p) && !sessionSeen.current.has(p.$id)));
-    const followingSeen = stableRandomSort(otherPool.filter(p => isFollowedAuthor(p) && sessionSeen.current.has(p.$id)));
-    const nonFollowingSeen = stableRandomSort(otherPool.filter(p => !isFollowedAuthor(p) && sessionSeen.current.has(p.$id)));
-
-    const mix80_20 = (followingArr: any[], otherArr: any[]) => {
-      if (followingArr.length === 0) return otherArr;
-      if (otherArr.length === 0) return followingArr;
-      const mixed: any[] = [];
-      let fi = 0;
-      let oi = 0;
-      while (fi < followingArr.length && oi < otherArr.length) {
-        // 4 following + 1 non-following = 80% following / 20% non-following
-        for (let k = 0; k < 4 && fi < followingArr.length; k++) {
-          mixed.push(followingArr[fi++]);
-        }
-        if (oi < otherArr.length) {
-          mixed.push(otherArr[oi++]);
-        }
-      }
-      while (fi < followingArr.length) mixed.push(followingArr[fi++]);
-      while (oi < otherArr.length) mixed.push(otherArr[oi++]);
-      return mixed;
-    };
-
-    const combined = [
-      ...freshPosts,
-      ...mix80_20(followingUnseen, nonFollowingUnseen),
-      ...mix80_20(followingSeen, nonFollowingSeen),
-    ];
-
-    // Don't show many of the user's own posts: include at most 1-2 sparsely in the feed
-    const ownToKeep = freshPosts.length > 0 ? [] : ownRegularPool.slice(0, 2);
-    if (ownToKeep.length > 0) {
-      if (combined.length >= 10) combined.splice(10, 0, ownToKeep[0]);
-      else combined.push(ownToKeep[0]);
-      if (ownToKeep.length > 1 && combined.length >= 24) {
-        combined.splice(24, 0, ownToKeep[1]);
-      }
-    }
-
-    return combined;
-  }, [visiblePosts, currentUser?.$id, currentUser?.username, followingUsernames.size, followingUserIds.size]);
+    const seen = new Set<string>();
+    return visiblePosts.filter((p) => {
+      if ((p as any).isExtraBoost) return false;
+      if (seen.has(p.$id)) return false;
+      seen.add(p.$id);
+      return true;
+    });
+  }, [visiblePosts]);
 
   const shuffledFeedCampaigns = useMemo(() => {
     const active = campaigns.filter((c: any) => isCampaignActiveAndValid(c) && matchesAdPlacement(c, 'feed'));
@@ -403,7 +341,12 @@ export default function Home() {
     }
     const { storePos, suggestPos } = feedInsertionPositionsRef.current;
 
+    const triggerOrganicIndex = Math.max(0, organicSorted.length - 2);
+
     for (let i = 0; i < organicSorted.length; i++) {
+      if (hasMoreFeed && i === triggerOrganicIndex) {
+        result.push({ type: 'load-trigger', id: 'load-trigger-two-left' });
+      }
       const item = organicSorted[i];
       const isReel = item.type === 'reel';
       result.push({ type: 'post', data: item });
@@ -444,27 +387,27 @@ export default function Home() {
       }
     }
 
-    // Always place the load-more trigger at the end so it fires every time
-    // the user reaches the bottom, regardless of how many posts are loaded.
-    result.push({ type: 'load-trigger', id: 'load-trigger-end' });
+    if (hasMoreFeed && organicSorted.length === 0) {
+      result.push({ type: 'load-trigger', id: 'load-trigger-end' });
+    }
 
     return result;
-  }, [organicSorted, visiblePosts.length, shuffledFeedCampaigns, shuffledBoostedRegular, shuffledBoostedReels, currentUser?.$id]);
+  }, [organicSorted, visiblePosts.length, shuffledFeedCampaigns, shuffledBoostedRegular, shuffledBoostedReels, currentUser?.$id, hasMoreFeed]);
 
-  // Preload the next batch when the end sentinel is close to the viewport.
+  // Preload the next batch when the user scrolls to 2 posts left before bottom.
   useEffect(() => {
     const el = loadTriggerRef.current;
-    if (!el) return;
+    if (!el || !hasMoreFeed) return;
     const observer = new IntersectionObserver((entries) => {
       if (entries[0].isIntersecting && hasMoreFeed && !isFeedLoading && !isLoadingMoreRef.current) {
         isLoadingMoreRef.current = true;
         triggerHaptic(5);
         loadMoreFeed().finally(() => { isLoadingMoreRef.current = false; });
       }
-    }, { threshold: 0.01, rootMargin: tier === 'lite' ? '200px' : '600px' });
+    }, { threshold: 0.01, rootMargin: '150px' });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [feedItems, hasMoreFeed, isFeedLoading, loadMoreFeed, triggerHaptic, tier]);
+  }, [feedItems, hasMoreFeed, isFeedLoading, loadMoreFeed, triggerHaptic]);
 
   // Redirect unauthenticated users to login once loading finishes
   useEffect(() => {
@@ -611,36 +554,37 @@ export default function Home() {
                   return <PostCard key={`post-${item.data.$id}`} {...item.data} />;
                 })}
                 {isFeedLoading && (
-                  <div className="flex flex-col gap-1 w-full">
-                    {Array.from({ length: 3 }).map((_, i) => (
-                      <div key={`feed-skeleton-${i}`} className="bg-white dark:bg-card rounded-[2rem] overflow-hidden animate-pulse">
-                        <div className="flex items-center gap-3 p-4">
-                          <div className="w-10 h-10 rounded-full bg-secondary/50 flex-shrink-0" />
-                          <div className="flex-1 space-y-1.5">
-                            <div className="h-3 bg-secondary/50 rounded-full w-32" />
-                            <div className="h-2.5 bg-secondary/40 rounded-full w-20" />
-                          </div>
-                        </div>
-                        <div className="aspect-[4/5] bg-secondary/30 w-full" />
-                        <div className="p-4 space-y-2">
-                          <div className="h-3 bg-secondary/40 rounded-full w-3/4" />
-                          <div className="h-3 bg-secondary/30 rounded-full w-1/2" />
-                          <div className="flex items-center gap-4 pt-2">
-                            <div className="h-8 w-16 bg-secondary/30 rounded-full" />
-                            <div className="h-8 w-16 bg-secondary/30 rounded-full" />
-                            <div className="h-8 w-16 bg-secondary/30 rounded-full" />
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                  <div className="py-5 flex items-center justify-center gap-2 text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                    <span className="text-xs font-bold">Loading more...</span>
+                  </div>
+                )}
+                {!isFeedLoading && feedLoadError && (
+                  <div className="py-5 flex flex-col items-center justify-center gap-1.5 text-center">
+                    <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+                      <WifiOff className="h-4 w-4" />
+                      <span className="text-xs font-bold">No connection</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isLoadingMoreRef.current) {
+                          isLoadingMoreRef.current = true;
+                          loadMoreFeed().finally(() => { isLoadingMoreRef.current = false; });
+                        }
+                      }}
+                      className="text-[11px] font-bold text-primary hover:underline"
+                    >
+                      Tap to retry
+                    </button>
                   </div>
                 )}
                 <div ref={endRef} className="h-10 flex items-center justify-center">
-                  {!isFeedLoading && !hasMoreFeed && (
-                    <div className="text-muted-foreground/20 text-[8px] font-black uppercase tracking-[0.5em]">Network End</div>
+                  {!isFeedLoading && !hasMoreFeed && !feedLoadError && (
+                    <div className="text-muted-foreground/60 text-xs font-bold">No more posts</div>
                   )}
                 </div>
-                {!isFeedLoading && !hasMoreFeed && (
+                {!isFeedLoading && !hasMoreFeed && !feedLoadError && (
                   <AcronymRibbon className="mt-4 rounded-[1.5rem]" />
                 )}
               </>

@@ -21,31 +21,31 @@ export const AD_TYPE_META: Record<
 > = {
   feed: {
     id: 'feed',
-    label: 'Feed Ad',
-    shortLabel: 'Feed Ad',
-    creditsPerDay: CREDIT_PRICES.adPerDay,
-    description: 'Video ad in Home Feed, Reels, Stories & Downloads (75 Credits/day)',
+    label: 'Ads Bundle',
+    shortLabel: 'Ads Bundle',
+    creditsPerDay: CREDIT_PRICES.adsBundlePerDay,
+    description: 'Feed, Reel, Story, Download & Partner Pop-up API (75 Credits/day)',
   },
   push_vimore: {
     id: 'push_vimore',
-    label: 'In-App Push Ad - ViMore',
-    shortLabel: 'Push (ViMore)',
-    creditsPerDay: CREDIT_PRICES.pushVimorePerDay,
-    description: 'Top sliding in-app notification banner inside ViMore (50 Credits/day)',
+    label: 'In-App Push - ViMore + Other Apps',
+    shortLabel: 'In-App Push',
+    creditsPerDay: CREDIT_PRICES.inAppPushPerDay,
+    description: 'In-App Push Ad in ViMore & Other Apps (50 Credits/day combined)',
   },
   popup_api: {
     id: 'popup_api',
-    label: 'Fullscreen Pop-up Ad - Other Apps via API',
-    shortLabel: 'Pop-up (API)',
+    label: 'Fullscreen Pop-up Ad - Other Apps via API (Included in Ads Bundle)',
+    shortLabel: 'Pop-up (Bundle)',
     creditsPerDay: CREDIT_PRICES.popupApiPerDay,
-    description: 'Served via ViMore Ads API for external apps (never shown in ViMore)',
+    description: 'Included in Ads Bundle (75 Credits/day) — served via API for partner apps only',
   },
   push_api: {
     id: 'push_api',
-    label: 'In-App Push Ad - Other Apps via API',
-    shortLabel: 'Push (API)',
-    creditsPerDay: CREDIT_PRICES.pushApiPerDay,
-    description: 'In-app push banner served via ViMore Ads API for external apps',
+    label: 'In-App Push - ViMore + Other Apps',
+    shortLabel: 'In-App Push (API)',
+    creditsPerDay: CREDIT_PRICES.inAppPushPerDay,
+    description: 'In-App Push Ad in ViMore & Other Apps (50 Credits/day combined)',
   },
 };
 
@@ -102,13 +102,28 @@ export const NETWORK_AD_MIN_DAYS = 1;
 export const NETWORK_AD_MAX_DAYS = 30;
 export const PUSH_AD_INTERVAL_MS = 30 * 60 * 1000;
 
+export const ADS_BUNDLE_CREDITS_PER_DAY = CREDIT_PRICES.adsBundlePerDay;
+export const IN_APP_PUSH_CREDITS_PER_DAY = CREDIT_PRICES.inAppPushPerDay;
+
 export function getAdTypeDailyRate(type: AdTypeChoice): number {
-  return AD_TYPE_META[type]?.creditsPerDay ?? CREDIT_PRICES.pushVimorePerDay;
+  return AD_TYPE_META[type]?.creditsPerDay ?? CREDIT_PRICES.inAppPushPerDay;
+}
+
+export function calculateBundleAndPushDailyCost(
+  adsBundleSelected: boolean,
+  inAppPushSelected: boolean
+): number {
+  return (
+    (adsBundleSelected ? ADS_BUNDLE_CREDITS_PER_DAY : 0) +
+    (inAppPushSelected ? IN_APP_PUSH_CREDITS_PER_DAY : 0)
+  );
 }
 
 export function calculateCombinedDailyCost(selectedTypes: AdTypeChoice[]): number {
-  const unique = Array.from(new Set(selectedTypes));
-  return unique.reduce((sum, t) => sum + getAdTypeDailyRate(t), 0);
+  const unique = new Set(selectedTypes);
+  const hasBundle = unique.has('feed') || unique.has('popup_api');
+  const hasPush = unique.has('push_vimore') || unique.has('push_api');
+  return calculateBundleAndPushDailyCost(hasBundle, hasPush);
 }
 
 export function formatCreditsUsd(credits: number): string {
@@ -252,4 +267,14 @@ export function computeNetworkAdStatus(ad: {
   if (st === 'EXPIRED') return 'Expired';
   if (st === 'PAUSED' || ad.is_active === false) return 'Paused';
   return 'Active';
+}
+
+export function isAdMediaVideo(
+  url?: string | null,
+  mediaType?: string | null
+): boolean {
+  if (String(mediaType || '').toLowerCase() === 'video') return true;
+  const raw = String(url || '').trim();
+  if (!raw) return false;
+  return /(?:[?&]media_type=video\b|\.(?:mp4|mov|webm|m4v)(?:$|[?#]))/i.test(raw);
 }

@@ -71,6 +71,7 @@ export const COL = {
   LIVE_GIFTS: 'live_gifts',
   LIVE_COMMENTS: 'live_comments',
   LIVE_SETTINGS: 'live_settings',
+  VIMORE_GIFS: 'vimore_gifs',
 } as const;
 
 export const BUCKET = {

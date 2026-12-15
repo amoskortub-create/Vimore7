@@ -6,6 +6,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { usePosts } from "@/context/PostContext";
 import { databases, COL, DATABASE_ID, Query } from "@/lib/appwrite";
 import { cn } from "@/lib/utils";
+import { isUserActivelyVerified } from "@/lib/verification";
 import Link from "next/link";
 import ProfileLoading from "../profile/loading";
 
@@ -24,7 +25,7 @@ export default function VerifiedLeaderboardPage() {
   const [viewsLoading, setViewsLoading] = useState(false);
 
   const verifiedUsers = useMemo(
-    () => allUsers.filter(u => u.isVerified),
+    () => allUsers.filter(u => isUserActivelyVerified(u)),
     [allUsers]
   );
 
@@ -100,8 +101,8 @@ export default function VerifiedLeaderboardPage() {
   }, [verifiedUsers, sortBy, viewTotals]);
 
   const myRank = useMemo(() => {
-    if (!currentUser?.isVerified) return null;
-    const idx = rankedCreators.findIndex(u => u.$id === currentUser.$id);
+    if (!isUserActivelyVerified(currentUser)) return null;
+    const idx = rankedCreators.findIndex(u => u.$id === currentUser!.$id);
     return idx >= 0 ? idx + 1 : null;
   }, [rankedCreators, currentUser]);
 
@@ -144,7 +145,7 @@ export default function VerifiedLeaderboardPage() {
             <p className="text-[10px] font-bold text-primary uppercase tracking-widest">Verified Leaderboard</p>
           </div>
         </div>
-        {currentUser?.isVerified && myRank && (
+        {isUserActivelyVerified(currentUser) && myRank && (
           <div className="flex items-center gap-1.5 bg-primary/10 rounded-full px-3 py-1.5">
             <Crown className="h-3 w-3 text-primary" />
             <span className="text-xs font-black text-primary">#{myRank}</span>
@@ -194,7 +195,7 @@ export default function VerifiedLeaderboardPage() {
         </div>
 
         {/* Not verified call-out */}
-        {currentUser && !currentUser.isVerified && (
+        {currentUser && !isUserActivelyVerified(currentUser) && (
           <div className="flex items-center gap-3 bg-primary/8 border border-primary/15 rounded-2xl p-4">
             <BadgeCheck className="h-5 w-5 text-primary shrink-0" />
             <div className="flex-1 min-w-0">

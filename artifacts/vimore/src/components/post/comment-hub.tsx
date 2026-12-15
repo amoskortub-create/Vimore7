@@ -52,10 +52,11 @@ interface CommentNodeProps {
 }
 
 export function CommentNode({ comment, postId, onReply, allComments = [], level = 0 }: CommentNodeProps) {
-  const { triggerHaptic, setSelectedImageUrl } = usePosts();
+  const { triggerHaptic, setSelectedImageUrl, isPostLiked, toggleLikeComment } = usePosts();
   const { t } = useTranslation();
   const { tier } = useNetwork();
-  const [isLiked, setIsLiked] = useState(false);
+  const isLiked = isPostLiked(comment.$id);
+  const likesCount = comment.likes ?? 0;
   const [showReplies, setShowReplies] = useState(true);
   const parsedGif = useMemo(() => parseGifCommentText(comment.text), [comment.text]);
 
@@ -67,7 +68,7 @@ export function CommentNode({ comment, postId, onReply, allComments = [], level 
   const handleLike = (e: React.MouseEvent) => {
     e.stopPropagation();
     triggerHaptic(15);
-    setIsLiked(!isLiked);
+    toggleLikeComment(comment.$id, likesCount);
   };
 
   return (
@@ -114,7 +115,7 @@ export function CommentNode({ comment, postId, onReply, allComments = [], level 
               className={cn("flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest transition-colors", isLiked ? "text-primary" : "text-muted-foreground hover:text-primary")}
             >
               <Heart className={cn("h-3 w-3", isLiked && "fill-current")} />
-              Sync Like
+              {likesCount > 0 ? `${likesCount.toLocaleString()} ` : ""}Sync Like
             </button>
             
             <button 

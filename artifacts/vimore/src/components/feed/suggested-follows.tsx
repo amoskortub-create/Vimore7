@@ -14,6 +14,7 @@ import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
 import { databases, Query, COL, DATABASE_ID, BUCKET, getFileUrl, avatarFallback } from "@/lib/appwrite";
 import { hasFreshPresence } from "@/lib/presence";
+import { isUserActivelyVerified } from "@/lib/verification";
 
 export function SuggestedFollows() {
   const { connections, posts, isOffline, isFriend, isRequestSent, isRequestReceived, sendFriendRequest, cancelFriendRequest, currentUser, settings, blockedUsernames, mutedUserNames, triggerHaptic } = usePosts();
@@ -66,7 +67,7 @@ export function SuggestedFollows() {
     const combined = [...boostedAuthors, ...mergedConnections];
 
     // Sort: verified first → boosted (not verified) → regular
-    const rankUser = (u: any) => (u.isVerified ? 2 : u.isBoosted ? 1 : 0);
+    const rankUser = (u: any) => (isUserActivelyVerified(u) ? 2 : u.isBoosted ? 1 : 0);
     combined.sort((a, b) => rankUser(b) - rankUser(a));
 
     // If user restricts discoveryVisibility to 'mutual', do not inject global strangers
@@ -119,7 +120,7 @@ export function SuggestedFollows() {
         username: u.username || 'user',
         avatar: u.avatar_id ? getFileUrl(BUCKET.AVATARS, u.avatar_id) : avatarFallback(u.name || 'U'),
         category: u.category || 'Creator',
-        isVerified: u.is_verified || false,
+        isVerified: isUserActivelyVerified(u),
         isOnline: hasFreshPresence(u.is_online, u.last_seen_at),
         lastSeenAt: u.last_seen_at || null,
       })));

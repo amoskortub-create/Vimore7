@@ -14,6 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import Link from "next/link";
 import { AcronymCaption } from "@/components/branding/acronym-meaning";
 import { useTranslation } from "@/context/LanguageContext";
+import { isValidPhoneInput } from "@/lib/phone";
 
 const COUNTRIES = [
   { name: "Algeria", flag: "🇩🇿" }, { name: "Angola", flag: "🇦🇴" }, { name: "Benin", flag: "🇧🇯" },
@@ -201,16 +202,20 @@ export default function SignupPage() {
       toast({ variant: "destructive", title: "Gender required", description: "Please select your gender." });
       return;
     }
+    if (!isValidPhoneInput(phone)) {
+      toast({ variant: "destructive", title: "Phone number required", description: "Please enter a valid phone number with country code (e.g. +231...)." });
+      return;
+    }
     setIsSubmitting(true);
     try {
-      const result = await signup({ name, vimoreId, password, dob, nationality, gender, phone: phone.trim() || undefined });
+      const result = await signup({ name, vimoreId, password, dob, nationality, gender, phone: phone.trim() });
       if (result.success) {
         router.replace(getSafeNext());
       } else if (!result.success && result.message) {
         toast({ variant: "destructive", title: "Signup failed", description: result.message });
       }
     } catch {
-      toast({ variant: "destructive", title: "Signup failed", description: "Please try again." });
+      toast({ variant: "destructive", title: "Signup failed", description: "Signup failed, try again" });
     } finally {
       setIsSubmitting(false);
     }
@@ -354,7 +359,7 @@ export default function SignupPage() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <Label className="text-[11px] font-black uppercase tracking-widest text-gray-400">{t('auth_phone_number')}</Label>
-                  <span className="text-[10px] font-bold text-gray-300 uppercase tracking-widest">{t('auth_optional')}</span>
+                  <span className="text-[10px] font-bold text-[#9940E5] uppercase tracking-widest">Required</span>
                 </div>
                 <div className="relative">
                   <Smartphone className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-300" />
@@ -362,7 +367,8 @@ export default function SignupPage() {
                     type="tel"
                     value={phone}
                     onChange={e => setPhone(e.target.value)}
-                    placeholder="+1 555 000 0000"
+                    placeholder="+231 77 000 0000"
+                    required
                     className="h-14 pl-11 bg-gray-50 border-gray-100 rounded-2xl text-gray-900 font-medium placeholder:text-gray-300 focus:border-[#9940E5] focus:ring-[#9940E5]/20 focus:ring-4 transition-all"
                   />
                 </div>
@@ -442,10 +448,10 @@ export default function SignupPage() {
 
             <Button
               type="submit"
-              disabled={isSubmitting || !name || !dob || !gender || !nationality || !password || !confirmPassword || passwordsMismatch}
+              disabled={isSubmitting || !name || !dob || !gender || !nationality || !phone.trim() || !password || !confirmPassword || passwordsMismatch}
               className="w-full h-14 rounded-2xl bg-[#9940E5] hover:bg-violet-700 text-white font-black italic uppercase tracking-[0.15em] text-sm shadow-xl shadow-violet-200 transition-all active:scale-95 gap-3"
             >
-              {isSubmitting ? <Loader2 className="h-5 w-5 animate-spin" /> : <> {t('auth_create_account_btn')} <ArrowRight className="h-5 w-5" /> </>}
+              {isSubmitting ? <><Loader2 className="h-5 w-5 animate-spin" /> Creating account...</> : <> {t('auth_create_account_btn')} <ArrowRight className="h-5 w-5" /> </>}
             </Button>
 
             <div className="text-center pb-10">

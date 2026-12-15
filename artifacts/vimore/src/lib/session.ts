@@ -10,6 +10,7 @@ const PROJECT_ID = process.env.NEXT_PUBLIC_APPWRITE_PROJECT_ID || 'vimore123';
 export interface SessionUser {
   $id: string;
   email: string;
+  phone?: string;
   name: string;
   emailVerification: boolean;
   $createdAt: string;
@@ -53,6 +54,7 @@ export async function getSessionUser(req: Request | NextRequest): Promise<Sessio
     return {
       $id: user.$id,
       email: user.email,
+      phone: (user as any).phone || '',
       name: user.name,
       emailVerification: user.emailVerification,
       $createdAt: user.$createdAt,

@@ -3,7 +3,7 @@ import { Query } from 'node-appwrite';
 import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
 import { COL } from '@/lib/appwrite';
 import { calculateCreatorShare, roundCredits } from '@/lib/transaction-fee';
-import { getAuthenticatedProfile } from '@/lib/server-helpers';
+import { getAuthenticatedProfile, getUserBalance } from '@/lib/server-helpers';
 
 export async function GET(req: NextRequest) {
   try {
@@ -14,6 +14,7 @@ export async function GET(req: NextRequest) {
 
     const db = getAdminDatabases();
     const userId = session.authUser.$id;
+    const serverCreditBalance = session.profileDoc ? getUserBalance(session.profileDoc) : 0;
 
     let giftsCredits = 0;
     let subscriptionsCredits = 0;
@@ -66,6 +67,7 @@ export async function GET(req: NextRequest) {
     );
 
     return NextResponse.json({
+      serverCreditBalance,
       earnings: {
         totalCredits,
         giftsCredits,
@@ -77,6 +79,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (err: any) {
     return NextResponse.json({
+      serverCreditBalance: null,
       earnings: {
         totalCredits: 0,
         giftsCredits: 0,

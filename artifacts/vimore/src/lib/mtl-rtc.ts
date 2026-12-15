@@ -40,8 +40,8 @@ function signLiveKitJwt(params: {
 
 function getMtlConfig() {
   const gatewayUrl =
-    process.env.MTL_GATEWAY_URL || 'https://mrtc.mediatechliberia.online/api/livekit/token';
-  let baseOrigin = 'https://mrtc.mediatechliberia.online';
+    process.env.MTL_GATEWAY_URL || 'https://cloud.mediatechliberia.online/api/livekit/token';
+  let baseOrigin = 'https://cloud.mediatechliberia.online';
   try {
     baseOrigin = new URL(gatewayUrl).origin;
   } catch {}

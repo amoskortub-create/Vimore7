@@ -18,6 +18,7 @@ import { useSearchParams } from "next/navigation";
 import { NativeAdNode } from "@/components/ad/native-ad-node";
 import { databases, DATABASE_ID, COL, Query, getFileUrl, BUCKET, avatarFallback } from "@/lib/appwrite";
 import { hasFreshPresence } from "@/lib/presence";
+import { isUserActivelyVerified } from "@/lib/verification";
 import { 
   Users, 
   UserPlus, 
@@ -107,7 +108,7 @@ function FriendsPageContent() {
         avatar: doc.avatar_id ? getFileUrl(BUCKET.AVATARS, doc.avatar_id) : (doc.avatar || doc.avatar_url || avatarFallback(doc.name || doc.username || 'U')),
         followers: doc.followers_count || doc.followers || 0,
         category: doc.category || 'CREATOR',
-        isVerified: doc.is_verified || false,
+        isVerified: isUserActivelyVerified(doc),
         isOnline: hasFreshPresence(doc.is_online, doc.last_seen_at),
         lastSeenAt: doc.last_seen_at || null,
       }));
@@ -130,7 +131,7 @@ function FriendsPageContent() {
       const mapped = userResults.documents.map((doc: any) => ({
         $id: doc.$id, username: doc.username, name: doc.name || doc.username,
         avatar: doc.avatar_id ? getFileUrl(BUCKET.AVATARS, doc.avatar_id) : (doc.avatar || doc.avatar_url || avatarFallback(doc.name || doc.username || 'U')),
-        followers: doc.followers_count || doc.followers || 0, category: doc.category || 'CREATOR', isVerified: doc.is_verified || false,
+        followers: doc.followers_count || doc.followers || 0, category: doc.category || 'CREATOR', isVerified: isUserActivelyVerified(doc),
       }));
       setPendingUsers(mapped);
       saveCache(OFFLINE_KEYS.FRIENDS_PENDING, mapped, 50);
@@ -151,7 +152,7 @@ function FriendsPageContent() {
       const mapped = userResults.documents.map((doc: any) => ({
         $id: doc.$id, username: doc.username, name: doc.name || doc.username,
         avatar: doc.avatar_id ? getFileUrl(BUCKET.AVATARS, doc.avatar_id) : (doc.avatar || doc.avatar_url || avatarFallback(doc.name || doc.username || 'U')),
-        followers: doc.followers_count || doc.followers || 0, category: doc.category || 'CREATOR', isVerified: doc.is_verified || false,
+        followers: doc.followers_count || doc.followers || 0, category: doc.category || 'CREATOR', isVerified: isUserActivelyVerified(doc),
         isOnline: hasFreshPresence(doc.is_online, doc.last_seen_at),
         lastSeenAt: doc.last_seen_at || null,
       }));
@@ -214,7 +215,7 @@ function FriendsPageContent() {
     );
     // Sort: verified first → active boost → regular
     return filtered.sort((a, b) => {
-      const score = (u: any) => (u.isVerified ? 2 : boostedUsernames.has(u.username) ? 1 : 0);
+      const score = (u: any) => (isUserActivelyVerified(u) ? 2 : boostedUsernames.has(u.username) ? 1 : 0);
       return score(b) - score(a);
     });
   }, [discoveryUsers, currentUser, isFriend, isRequestSent, isRequestReceived, posts]);
@@ -450,7 +451,7 @@ function FriendsPageContent() {
                       </Link>
                       <div className="flex items-center gap-1.5 mt-1">
                         <span className="text-[9px] font-black uppercase bg-primary/5 text-primary/60 px-2 py-0.5 rounded-md">{user.category}</span>
-                        {user.isVerified && <Badge className="bg-primary/10 text-primary border-none text-[8px] font-black h-4 px-2">Verified</Badge>}
+                        {isUserActivelyVerified(user) && <Badge className="bg-primary/10 text-primary border-none text-[8px] font-black h-4 px-2">Verified</Badge>}
                       </div>
                     </div>
                     <div className="flex flex-col gap-2 shrink-0">
@@ -533,7 +534,7 @@ function FriendsPageContent() {
                           <p className="font-black italic uppercase tracking-tight text-base truncate hover:text-primary transition-colors">{user.name}</p>
                           <div className="flex items-center gap-1.5">
                             <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest truncate">@{user.username}</p>
-                            {user.isVerified && <Badge className="bg-primary/10 text-primary border-none text-[7px] font-black h-3.5 px-1.5">✓</Badge>}
+                            {isUserActivelyVerified(user) && <Badge className="bg-primary/10 text-primary border-none text-[7px] font-black h-3.5 px-1.5">✓</Badge>}
                           </div>
                         </Link>
                         <div className="flex items-center gap-1.5 mt-1.5">

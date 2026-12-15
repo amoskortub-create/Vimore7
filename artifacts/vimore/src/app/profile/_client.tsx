@@ -93,6 +93,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { client, databases, DATABASE_ID, COL, BUCKET_IMAGES, BUCKET, Query, getFileUrl, isMediaUrl } from "@/lib/appwrite";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
+import { isUserActivelyVerified, isUserVerificationExpired } from "@/lib/verification";
 import ProfileLoading from "./loading";
 
 const NATIONALITIES = [
@@ -114,7 +115,9 @@ function InfoNode({ icon: Icon, label, value, colorClass }: { icon: any, label: 
 }
 
 export default function MyProfilePage() {
-  const { currentUser, updateCurrentUser, uploadMedia, triggerHaptic, settings, setSelectedImageUrl, addPost, friendUsernames, followingUsernames, followerUsernames, isLoading, fetchProfilePosts } = usePosts();
+  const { currentUser, updateCurrentUser, refreshCurrentUser, uploadMedia, triggerHaptic, settings, setSelectedImageUrl, addPost, friendUsernames, followingUsernames, followerUsernames, isLoading, fetchProfilePosts } = usePosts();
+  const isActivelyVerified = isUserActivelyVerified(currentUser);
+  const isVerificationExpired = !isActivelyVerified && isUserVerificationExpired(currentUser);
   const { getLiveForUserId, openGoLiveFlow } = useLive();
   const { tier } = useNetwork();
   const { toast } = useToast();
@@ -200,6 +203,10 @@ export default function MyProfilePage() {
   }, [currentUser?.$id]);
 
   useEffect(() => {
+    void refreshCurrentUser();
+  }, [refreshCurrentUser]);
+
+  useEffect(() => {
     if (currentUser) {
       setEditData({
         name: currentUser.name || "",
@@ -268,7 +275,7 @@ export default function MyProfilePage() {
               name: currentUser.name || 'Unknown',
               username: currentUser.username || 'unknown',
               avatar: currentUser.avatar || '',
-              isVerified: currentUser.isVerified || false,
+              isVerified: isActivelyVerified,
             },
             content: doc.content || '',
             time: new Date(doc.$createdAt).toLocaleDateString(),
@@ -324,7 +331,7 @@ export default function MyProfilePage() {
       unsubReels();
       window.removeEventListener('focus', handleFocus);
     };
-  }, [currentUser?.$id, currentUser?.name, currentUser?.username, currentUser?.avatar, currentUser?.isVerified, fetchProfilePosts]);
+  }, [currentUser?.$id, currentUser?.name, currentUser?.username, currentUser?.avatar, isActivelyVerified, fetchProfilePosts]);
 
   // Fetch Media posts directly from POSTS collection
   useEffect(() => {
@@ -481,7 +488,7 @@ export default function MyProfilePage() {
         <aside className={cn("hidden md:block sticky h-screen border-r border-border/50 transition-all duration-300", "top-0")}><MainNav /></aside>
         <main className={cn("w-full bg-white dark:bg-card min-h-screen shadow-sm transition-all duration-300", "pt-0")}>
           <header className="sticky top-0 z-50 bg-white/95 dark:bg-card/95 backdrop-blur-sm border-b border-border h-14 px-4 flex items-center justify-between">
-            <div className="flex items-center gap-3"><Link href="/"><Button variant="ghost" size="icon" className="rounded-full"><ArrowLeft className="h-5 w-5" /></Button></Link><div className="flex items-center gap-1"><h1 className="font-bold text-lg tracking-tight">Digital Workspace</h1>{currentUser.isVerified && <CheckCircle2 className="h-4 w-4 text-primary fill-primary text-white" />}</div></div>
+            <div className="flex items-center gap-3"><Link href="/"><Button variant="ghost" size="icon" className="rounded-full"><ArrowLeft className="h-5 w-5" /></Button></Link><div className="flex items-center gap-1"><h1 className="font-bold text-lg tracking-tight">Digital Workspace</h1>{isActivelyVerified && <CheckCircle2 className="h-4 w-4 text-primary fill-primary text-white" />}</div></div>
             <div className="flex items-center gap-1">
               <Button variant="ghost" size="icon" className="rounded-full" onClick={() => setIsEditModalOpen(true)}><Edit2 className="h-5 w-5" /></Button>
               <Button variant="ghost" size="icon" className="rounded-full"><MoreHorizontal className="h-5 w-5" /></Button>
@@ -537,8 +544,13 @@ export default function MyProfilePage() {
               
               <div className="mt-2 space-y-1 px-1">
                 <div className="flex items-center flex-wrap gap-2">
-                  <div className="flex items-center gap-2"><h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{currentUser.name}</h1>{currentUser.isVerified && <CheckCircle2 className="h-6 w-6 text-primary fill-primary text-white" />}</div>
+                  <div className="flex items-center gap-2"><h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{currentUser.name}</h1>{isActivelyVerified && <CheckCircle2 className="h-6 w-6 text-primary fill-primary text-white" />}</div>
                   <Badge variant="secondary" className="bg-primary/10 text-primary border-none text-[9px] font-black h-5 px-3 uppercase tracking-widest">{currentUser.category || "Creator"}</Badge>
+                  {isVerificationExpired && (
+                    <Badge variant="secondary" className="bg-amber-500/15 text-amber-600 dark:text-amber-400 border-none text-[9px] font-black h-5 px-2.5 uppercase tracking-widest">
+                      NOT VERIFIED
+                    </Badge>
+                  )}
                 </div>
                 
                 <div className="flex items-center gap-6 py-2">
@@ -597,7 +609,7 @@ export default function MyProfilePage() {
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Button className="flex-1 rounded-lg gap-2 bg-primary hover:bg-primary/90 h-11 font-bold text-white shadow-lg active:scale-95 transition-all" onClick={() => router.push('/verification')}>
                     <BadgeCheck className="h-5 w-5" />
-                    {currentUser.isVerified ? "Verified" : "Get Verified"}
+                    {isActivelyVerified ? "Verified" : isVerificationExpired ? "Renew" : "Get Verified"}
                   </Button>
                   <Button variant="secondary" className="flex-1 rounded-lg gap-2 h-11 font-bold active:scale-95 transition-all" onClick={() => setIsStoryModalOpen(true)}><Plus className="h-5 w-5" /> Add Story</Button>
                   <Button

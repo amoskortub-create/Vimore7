@@ -9,6 +9,7 @@ import { VideoSeekBar } from "@/components/ui/video-seek-bar";
 import { useSeekableVideo, toSeekableVideoUrl } from "@/hooks/use-seekable-video";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
+import { isUserActivelyVerified } from "@/lib/verification";
 import Link from "next/link";
 import { 
   ThumbsUp, 
@@ -348,7 +349,7 @@ export function PostCard(props: PostCardProps) {
   const sent = isRequestSent(user.username);
   const received = isRequestReceived(user.username);
 
-  const effectiveIsVerified = isOwner ? currentUser?.isVerified : user.isVerified;
+  const effectiveIsVerified = isUserActivelyVerified(isOwner ? currentUser : user);
   const isEligibleForGift = settings.isGiftingEnabled;
   const isHiddenByLock = isLocked && !isUnlocked && !isOwner && !isShared;
 

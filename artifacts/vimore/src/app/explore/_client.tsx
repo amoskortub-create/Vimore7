@@ -14,6 +14,7 @@ import { usePosts } from "@/context/PostContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { databases, Query, COL, DATABASE_ID, BUCKET, getFileUrl } from "@/lib/appwrite";
 import { hasFreshPresence } from "@/lib/presence";
+import { isUserActivelyVerified } from "@/lib/verification";
 import { 
   Search, 
   TrendingUp, 
@@ -60,7 +61,7 @@ export default function ExplorePage() {
         username: u.username || 'user',
         avatar: u.avatar_id ? getFileUrl(BUCKET.AVATARS, u.avatar_id) : '',
         category: u.category || 'Creator',
-        isVerified: u.is_verified || false,
+        isVerified: isUserActivelyVerified(u),
         isOnline: hasFreshPresence(u.is_online, u.last_seen_at),
         lastSeenAt: u.last_seen_at || null,
       })));

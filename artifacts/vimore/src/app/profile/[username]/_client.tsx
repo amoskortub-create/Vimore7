@@ -53,6 +53,7 @@ import { CREDIT_LIMITS } from "@/lib/credit-pricing";
 import { client, databases, DATABASE_ID, COL, Query, getFileUrl, isMediaUrl, BUCKET } from "@/lib/appwrite";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
+import { isUserActivelyVerified } from "@/lib/verification";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -419,7 +420,7 @@ export default function UserProfilePage({ username }: { username: string }) {
         <aside className={cn("hidden md:block sticky h-screen border-r border-border/50 transition-all duration-300", "top-0")}><MainNav /></aside>
         <main className={cn("w-full bg-white dark:bg-card min-h-screen shadow-sm transition-all duration-300", "pt-0")}>
           <header className="sticky top-0 z-50 bg-white/95 dark:bg-card/95 backdrop-blur-sm border-b border-border h-14 px-4 flex items-center justify-between">
-            <div className="flex items-center gap-3"><Link href="/"><Button variant="ghost" size="icon" className="rounded-full"><ArrowLeft className="h-5 w-5" /></Button></Link><div className="flex items-center gap-1"><span className="font-bold text-lg truncate">{displayUser.name}</span>{displayUser.isVerified && <CheckCircle2 className="h-3 w-3 text-primary fill-primary text-white" />}</div></div>
+            <div className="flex items-center gap-3"><Link href="/"><Button variant="ghost" size="icon" className="rounded-full"><ArrowLeft className="h-5 w-5" /></Button></Link><div className="flex items-center gap-1"><span className="font-bold text-lg truncate">{displayUser.name}</span>{isUserActivelyVerified(displayUser) && <CheckCircle2 className="h-3 w-3 text-primary fill-primary text-white" />}</div></div>
             <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="rounded-full"><MoreHorizontal className="h-5 w-5" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="w-48 rounded-xl p-1.5">
               {!isMe && (
                 <>

@@ -20,6 +20,8 @@ import { safeJson, safeJsonParse } from '@/lib/utils';
 import { adaptiveFeedPageSize, getCurrentNetworkTier } from '@/lib/adaptive-media';
 import { hasFreshPresence } from '@/lib/presence';
 import { triggerPostGiftFloat } from '@/components/post/post-gift-float-overlay';
+import { isUserActivelyVerified } from '@/lib/verification';
+import { rankFeedDocs } from '@/lib/feed-ranking';
 
 const SESSION_REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000;
 
@@ -186,6 +188,7 @@ export interface PostComment {
   time: string;
   parentId?: string;
   timestamp: number;
+  likes?: number;
 }
 
 export interface Cluster {
@@ -314,6 +317,8 @@ interface PostContextType {
   editMessage: (messageId: string, chatId: string, newText: string) => Promise<void>;
   toggleLikePost: (postId: string, counts?: { likes: number; unlikes: number }) => Promise<void>;
   toggleUnlikePost: (postId: string, counts?: { likes: number; unlikes: number }) => Promise<void>;
+  toggleLikeComment: (commentId: string, currentLikes?: number) => Promise<void>;
+  refreshCurrentUser: () => Promise<User | null>;
   toggleSavePost: (postId: string) => void;
   updateCurrentUser: (data: Partial<User>) => Promise<void>;
   updateSettings: (data: Partial<AppSettings>) => void;
@@ -462,7 +467,7 @@ function mapDocToUser(authUser: Models.User<Models.Preferences>, doc: Models.Doc
     phone: doc.phone || undefined,
     avatar: doc.avatar_id ? getFileUrl(BUCKET.AVATARS, doc.avatar_id) : avatarFallback(doc.name || authUser.name),
     cover: doc.cover_id ? getFileUrl(BUCKET.COVERS, doc.cover_id) : undefined,
-    isVerified: doc.is_verified || false,
+    isVerified: isUserActivelyVerified(doc),
     isEmailVerified: authUser.emailVerification,
     followers: doc.followers_count || 0,
     following: doc.following_count || 0,
@@ -507,7 +512,7 @@ function mapProfileDocToUser(doc: Models.Document): User {
     vimoreId: doc.email || '',
     avatar: doc.avatar_id ? getFileUrl(BUCKET.AVATARS, doc.avatar_id) : avatarFallback(doc.name || 'U'),
     cover: doc.cover_id ? getFileUrl(BUCKET.COVERS, doc.cover_id) : undefined,
-    isVerified: doc.is_verified || false,
+    isVerified: isUserActivelyVerified(doc),
     followers: doc.followers_count || 0,
     following: doc.following_count || 0,
     friendsCount: doc.friends_count || 0,
@@ -563,7 +568,7 @@ function mapDocToPost(doc: Models.Document, authorDoc?: Models.Document): Post {
     name: authorDoc.name || 'Unknown',
     username: authorDoc.username || 'unknown',
     avatar: authorDoc.avatar_id ? getFileUrl(BUCKET.AVATARS, authorDoc.avatar_id) : avatarFallback(authorDoc.name || 'U'),
-    isVerified: authorDoc.is_verified || false,
+    isVerified: isUserActivelyVerified(authorDoc),
   } : {
     $id: doc.user_id,
     name: 'Unknown',
@@ -630,6 +635,7 @@ function mapDocToComment(doc: Models.Document): PostComment {
     time: formatTimeAgo(doc.$createdAt),
     timestamp: new Date(doc.$createdAt).getTime(),
     parentId: doc.parent_id || undefined,
+    likes: Number(doc.likes_count || 0),
   };
 }
 
@@ -646,6 +652,7 @@ function getChatMessagePreview(message: Partial<ChatMessage> & { type?: string }
 const INITIAL_FEED_SIZE = 12;
 const FEED_PAGE_SIZE = 20;
 const FOLLOWING_IDS_CACHE_PREFIX = 'vimore_following_ids_';
+const FRIEND_IDS_CACHE_PREFIX = 'vimore_friend_ids_';
 
 function shuffleDocuments<T>(items: T[]): T[] {
   const arr = [...items];
@@ -751,7 +758,20 @@ export function PostProvider({ children }: { children: ReactNode }) {
   const lastFeedPostIdRef = useRef<string | null>(null);
   const feedHasLoadedRef = useRef(false);
   const fetchedFeedIdsRef = useRef<Set<string>>(new Set());
+  const queuedFeedIdsRef = useRef<Set<string>>(new Set());
+  const rankedFeedQueueRef = useRef<any[]>([]);
+  const feedGlobalCursorRef = useRef<string | null>(null);
+  const feedGlobalExhaustedRef = useRef(false);
+  const feedLoadedWithUserIdRef = useRef<string | null>(null);
+  const feedRankSeedRef = useRef<number>(Math.floor(Math.random() * 0x7fffffff));
   const fetchedReelIdsRef = useRef<Set<string>>(new Set());
+  const queuedReelIdsRef = useRef<Set<string>>(new Set());
+  const rankedReelsQueueRef = useRef<any[]>([]);
+  const reelsServerCursorRef = useRef<string | null>(null);
+  const reelsServerExhaustedRef = useRef(false);
+  const reelsRankSeedRef = useRef<number>(Math.floor(Math.random() * 0x7fffffff));
+  const friendUserIdsRef = useRef<Set<string>>(new Set());
+  const connectionsHydratedForUserRef = useRef<string | null>(null);
   const totalConnPostsRef = useRef<number | undefined>(undefined);
   const totalGlobalPostsRef = useRef<number | undefined>(undefined);
   const totalGlobalReelsRef = useRef<number | undefined>(undefined);
@@ -857,83 +877,196 @@ export function PostProvider({ children }: { children: ReactNode }) {
   }, [settings.hapticIntensity]);
 
   const authorsCacheRef = useRef<Map<string, any>>(new Map());
+  const authorsCacheFetchedAtRef = useRef<Map<string, number>>(new Map());
 
-  // Resolve author profiles for a list of raw post documents (caching seen authors in memory)
+  // Resolve author profiles for a list of raw post documents (caching seen authors for 30s)
   const withAuthors = useCallback(async (docs: any[]): Promise<Post[]> => {
     const cache = authorsCacheRef.current;
-    const missingIds = [...new Set(docs.map((p: any) => p.user_id).filter((id: any) => Boolean(id) && !cache.has(id)))];
+    const fetchedAt = authorsCacheFetchedAtRef.current;
+    const now = Date.now();
+    const AUTHORS_CACHE_TTL_MS = 30_000;
+    const missingIds = [
+      ...new Set(
+        docs
+          .map((p: any) => p.user_id)
+          .filter((id: any) => {
+            if (!id) return false;
+            if (!cache.has(id)) return true;
+            const ts = fetchedAt.get(id) || 0;
+            return now - ts > AUTHORS_CACHE_TTL_MS;
+          })
+      ),
+    ];
     if (missingIds.length > 0) {
       try {
         const r = await databases.listDocuments(DATABASE_ID, COL.USERS, [
           Query.equal('$id', missingIds.slice(0, 100)),
           Query.limit(100),
         ]);
+        const stamp = Date.now();
         for (const u of r.documents) {
           cache.set(u.$id, u);
+          fetchedAt.set(u.$id, stamp);
         }
       } catch { /* ignore */ }
     }
     return docs.map((doc: any) => mapDocToPost(doc, cache.get(doc.user_id)));
   }, []);
 
-  const resolveFollowingIds = useCallback(async (explicitUserId?: string): Promise<string[]> => {
-    const uid = explicitUserId || currentUserRef.current?.$id || (offlineCache.getUser() as User | null)?.$id;
-    if (followingUserIdsRef.current.size > 0) {
-      return [...followingUserIdsRef.current].filter(id => id && id !== uid).slice(0, 100);
+  const resolveFeedConnections = useCallback(async (explicitUserId?: string): Promise<{
+    uid: string;
+    followingIds: Set<string>;
+    friendIds: Set<string>;
+  }> => {
+    const uid = explicitUserId || currentUserRef.current?.$id || (offlineCache.getUser() as User | null)?.$id || '';
+    if (!uid) {
+      return { uid: '', followingIds: new Set(), friendIds: new Set() };
     }
-    if (uid && typeof window !== 'undefined') {
+
+    if (connectionsHydratedForUserRef.current === uid) {
+      return {
+        uid,
+        followingIds: new Set(followingUserIdsRef.current),
+        friendIds: new Set(friendUserIdsRef.current),
+      };
+    }
+
+    let cachedFollowing: string[] | null = null;
+    let cachedFriends: string[] | null = null;
+    if (typeof window !== 'undefined') {
       try {
-        const cached = localStorage.getItem(`${FOLLOWING_IDS_CACHE_PREFIX}${uid}`);
-        if (cached) {
-          const parsed: string[] = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            followingUserIdsRef.current = new Set(parsed);
-            return parsed.filter(id => id && id !== uid).slice(0, 100);
-          }
+        const rawFol = localStorage.getItem(`${FOLLOWING_IDS_CACHE_PREFIX}${uid}`);
+        if (rawFol !== null) {
+          const parsed = JSON.parse(rawFol);
+          if (Array.isArray(parsed)) cachedFollowing = parsed.filter((id: any) => typeof id === 'string' && id && id !== uid);
+        }
+        const rawFr = localStorage.getItem(`${FRIEND_IDS_CACHE_PREFIX}${uid}`);
+        if (rawFr !== null) {
+          const parsed = JSON.parse(rawFr);
+          if (Array.isArray(parsed)) cachedFriends = parsed.filter((id: any) => typeof id === 'string' && id && id !== uid);
         }
       } catch { /* ignore */ }
     }
-    if (uid) {
-      try {
-        const r = await databases.listDocuments(DATABASE_ID, COL.FOLLOWS, [
-          Query.equal('follower_id', uid),
-          Query.limit(100),
-        ]);
-        const ids = r.documents.map((f: any) => f.following_id).filter((id: string) => Boolean(id) && id !== uid);
-        if (ids.length > 0) {
-          followingUserIdsRef.current = new Set(ids);
-          setFollowingUserIdsState(new Set(ids));
-          try { localStorage.setItem(`${FOLLOWING_IDS_CACHE_PREFIX}${uid}`, JSON.stringify(ids)); } catch {}
-        }
-        return ids;
-      } catch { /* ignore */ }
+
+    if (cachedFollowing !== null && cachedFriends !== null) {
+      followingUserIdsRef.current = new Set(cachedFollowing);
+      friendUserIdsRef.current = new Set(cachedFriends);
+      connectionsHydratedForUserRef.current = uid;
+      return {
+        uid,
+        followingIds: new Set(cachedFollowing),
+        friendIds: new Set(cachedFriends),
+      };
     }
-    return [];
+
+    const followingSet = new Set<string>(cachedFollowing ?? followingUserIdsRef.current);
+    const friendSet = new Set<string>(cachedFriends ?? friendUserIdsRef.current);
+
+    try {
+      const [folRes, frSentRes, frRecvRes] = await Promise.allSettled([
+        databases.listDocuments(DATABASE_ID, COL.FOLLOWS, [Query.equal('follower_id', uid), Query.limit(200)]),
+        databases.listDocuments(DATABASE_ID, COL.FRIEND_REQUESTS, [Query.equal('from_user_id', uid), Query.equal('status', 'ACCEPTED'), Query.limit(200)]),
+        databases.listDocuments(DATABASE_ID, COL.FRIEND_REQUESTS, [Query.equal('to_user_id', uid), Query.equal('status', 'ACCEPTED'), Query.limit(200)]),
+      ]);
+
+      if (folRes.status === 'fulfilled') {
+        followingSet.clear();
+        folRes.value.documents.forEach((f: any) => {
+          if (f.following_id && f.following_id !== uid) followingSet.add(f.following_id);
+        });
+        followingUserIdsRef.current = new Set(followingSet);
+        setFollowingUserIdsState(new Set(followingSet));
+        if (typeof window !== 'undefined') {
+          try { localStorage.setItem(`${FOLLOWING_IDS_CACHE_PREFIX}${uid}`, JSON.stringify([...followingSet])); } catch {}
+        }
+      }
+
+      if (frSentRes.status === 'fulfilled' || frRecvRes.status === 'fulfilled') {
+        friendSet.clear();
+        if (frSentRes.status === 'fulfilled') {
+          frSentRes.value.documents.forEach((r: any) => {
+            if (r.to_user_id && r.to_user_id !== uid) friendSet.add(r.to_user_id);
+          });
+        }
+        if (frRecvRes.status === 'fulfilled') {
+          frRecvRes.value.documents.forEach((r: any) => {
+            if (r.from_user_id && r.from_user_id !== uid) friendSet.add(r.from_user_id);
+          });
+        }
+        friendUserIdsRef.current = new Set(friendSet);
+        if (typeof window !== 'undefined') {
+          try { localStorage.setItem(`${FRIEND_IDS_CACHE_PREFIX}${uid}`, JSON.stringify([...friendSet])); } catch {}
+        }
+      }
+
+      connectionsHydratedForUserRef.current = uid;
+    } catch { /* keep partial sets */ }
+
+    return { uid, followingIds: followingSet, friendIds: friendSet };
   }, []);
 
-  const loadFeed = useCallback(async (_explicitUserId?: string) => {
+  const loadFeed = useCallback(async (explicitUserId?: string) => {
     const HOME_PAGE_SIZE = 10;
+    const GLOBAL_POOL_LIMIT = 100;
     feedHasLoadedRef.current = false;
     fetchedFeedIdsRef.current = new Set();
+    queuedFeedIdsRef.current = new Set();
+    rankedFeedQueueRef.current = [];
+    feedGlobalCursorRef.current = null;
+    feedGlobalExhaustedRef.current = false;
     lastFeedPostIdRef.current = null;
     hasMoreFeedRef.current = true;
     setHasMoreFeed(true);
     setFeedLoadError(null);
     try {
-      const [regularRes, boostedRes] = await Promise.all([
+      const { uid, followingIds, friendIds } = await resolveFeedConnections(explicitUserId);
+      feedLoadedWithUserIdRef.current = uid || null;
+      const priorityIds = Array.from(new Set([...followingIds, ...friendIds]))
+        .filter((id) => Boolean(id) && id !== uid)
+        .slice(0, 100);
+
+      const [globalRes, followedRes, boostedRes] = await Promise.all([
         databases.listDocuments(DATABASE_ID, COL.POSTS, [
           Query.orderDesc('$createdAt'),
-          Query.limit(HOME_PAGE_SIZE),
+          Query.limit(GLOBAL_POOL_LIMIT),
         ]),
+        priorityIds.length > 0
+          ? databases.listDocuments(DATABASE_ID, COL.POSTS, [
+              Query.equal('user_id', priorityIds),
+              Query.orderDesc('$createdAt'),
+              Query.limit(100),
+            ]).catch(() => ({ documents: [] as any[] }))
+          : Promise.resolve({ documents: [] as any[] }),
         databases.listDocuments(DATABASE_ID, COL.POSTS, [
           Query.equal('is_boosted', true),
           Query.limit(6),
         ]).catch(() => ({ documents: [] as any[] })),
       ]);
 
-      const regularDocs = regularRes.documents || [];
+      const globalDocs = globalRes.documents || [];
+      feedGlobalCursorRef.current = globalDocs.length > 0 ? globalDocs[globalDocs.length - 1].$id : null;
+      feedGlobalExhaustedRef.current = globalDocs.length < GLOBAL_POOL_LIMIT;
+
+      const candidateMap = new Map<string, any>();
+      for (const doc of [...(followedRes.documents || []), ...globalDocs]) {
+        if (doc?.$id && !candidateMap.has(doc.$id)) {
+          candidateMap.set(doc.$id, doc);
+          queuedFeedIdsRef.current.add(doc.$id);
+        }
+      }
+
+      const rankedCandidates = rankFeedDocs(Array.from(candidateMap.values()), {
+        currentUserId: uid,
+        followingIds,
+        friendIds,
+        seed: feedRankSeedRef.current,
+      });
+
+      const regularDocs = rankedCandidates.slice(0, HOME_PAGE_SIZE);
+      rankedFeedQueueRef.current = rankedCandidates.slice(HOME_PAGE_SIZE);
+
       lastFeedPostIdRef.current = regularDocs.length > 0 ? regularDocs[regularDocs.length - 1].$id : null;
-      const moreAvailable = regularDocs.length === HOME_PAGE_SIZE;
+      const moreAvailable = rankedFeedQueueRef.current.length > 0 || !feedGlobalExhaustedRef.current;
       hasMoreFeedRef.current = moreAvailable;
       setHasMoreFeed(moreAvailable);
 
@@ -991,7 +1124,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
     } finally {
       feedHasLoadedRef.current = true;
     }
-  }, [withAuthors]);
+  }, [resolveFeedConnections, withAuthors]);
 
   const loadMoreFeed = useCallback(async () => {
     if (isFeedLoadingRef.current || !hasMoreFeedRef.current) return;
@@ -1001,8 +1134,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const cursorId = lastFeedPostIdRef.current;
-    if (!cursorId) {
+    if (!feedHasLoadedRef.current && rankedFeedQueueRef.current.length === 0 && !feedGlobalCursorRef.current) {
       isFeedLoadingRef.current = true;
       setIsFeedLoading(true);
       setFeedLoadError(null);
@@ -1016,25 +1148,53 @@ export function PostProvider({ children }: { children: ReactNode }) {
     }
 
     const HOME_PAGE_SIZE = 10;
+    const GLOBAL_POOL_LIMIT = 100;
     isFeedLoadingRef.current = true;
     setIsFeedLoading(true);
     setFeedLoadError(null);
     try {
-      const res = await databases.listDocuments(DATABASE_ID, COL.POSTS, [
-        Query.orderDesc('$createdAt'),
-        Query.cursorAfter(cursorId),
-        Query.limit(HOME_PAGE_SIZE),
-      ]);
+      while (rankedFeedQueueRef.current.length < HOME_PAGE_SIZE && !feedGlobalExhaustedRef.current && feedGlobalCursorRef.current) {
+        const res = await databases.listDocuments(DATABASE_ID, COL.POSTS, [
+          Query.orderDesc('$createdAt'),
+          Query.cursorAfter(feedGlobalCursorRef.current),
+          Query.limit(GLOBAL_POOL_LIMIT),
+        ]);
+        const batch = res.documents || [];
+        feedGlobalCursorRef.current = batch.length > 0 ? batch[batch.length - 1].$id : feedGlobalCursorRef.current;
+        if (batch.length < GLOBAL_POOL_LIMIT) {
+          feedGlobalExhaustedRef.current = true;
+        }
+        const unseenBatch = batch.filter((d: any) => {
+          if (!d?.$id || queuedFeedIdsRef.current.has(d.$id)) return false;
+          queuedFeedIdsRef.current.add(d.$id);
+          return true;
+        });
+        if (unseenBatch.length > 0) {
+          const { uid, followingIds, friendIds } = await resolveFeedConnections();
+          const rankedBatch = rankFeedDocs(unseenBatch, {
+            currentUserId: uid,
+            followingIds,
+            friendIds,
+            seed: feedRankSeedRef.current,
+          });
+          rankedFeedQueueRef.current.push(...rankedBatch);
+        }
+        if (batch.length === 0) {
+          feedGlobalExhaustedRef.current = true;
+          break;
+        }
+      }
 
-      const docs = res.documents || [];
+      const docs = rankedFeedQueueRef.current.splice(0, HOME_PAGE_SIZE);
       if (docs.length === 0) {
         hasMoreFeedRef.current = false;
         setHasMoreFeed(false);
         return;
       }
 
+      docs.forEach((d: any) => fetchedFeedIdsRef.current.add(d.$id));
       lastFeedPostIdRef.current = docs[docs.length - 1].$id;
-      const moreAvailable = docs.length === HOME_PAGE_SIZE;
+      const moreAvailable = rankedFeedQueueRef.current.length > 0 || !feedGlobalExhaustedRef.current;
       hasMoreFeedRef.current = moreAvailable;
       setHasMoreFeed(moreAvailable);
 
@@ -1054,7 +1214,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
       isFeedLoadingRef.current = false;
       setIsFeedLoading(false);
     }
-  }, [loadFeed, withAuthors]);
+  }, [loadFeed, resolveFeedConnections, withAuthors]);
 
   const appendRealtimePost = useCallback(async (document: any) => {
     if (!document?.$id || typeof document.user_id !== 'string') return;
@@ -1086,6 +1246,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
         frSentAccepted:  [Query.equal('from_user_id', userId), Query.equal('status', 'ACCEPTED'), Query.limit(500)],
         frRecvAccepted:  [Query.equal('to_user_id', userId), Query.equal('status', 'ACCEPTED'), Query.limit(500)],
         myLikes:         [Query.equal('user_id', userId), Query.equal('reaction_type', 'LIKE'), Query.limit(500)],
+        myUnlikes:       [Query.equal('user_id', userId), Query.equal('reaction_type', 'UNLIKE'), Query.limit(500)],
         myViews:         [Query.equal('user_id', userId), Query.equal('reaction_type', 'VIEW'), Query.limit(500)],
         myBookmarks:     [Query.equal('user_id', userId), Query.limit(500)],
         myUnlocks:       [Query.equal('user_id', userId), Query.limit(500)],
@@ -1100,6 +1261,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
         acceptedSentResult,
         acceptedReceivedResult,
         likesResult,
+        unlikesResult,
         viewsResult,
         bookmarksResult,
         unlocksResult,
@@ -1113,6 +1275,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
         databases.listDocuments(DATABASE_ID, COL.FRIEND_REQUESTS,  q.frSentAccepted),
         databases.listDocuments(DATABASE_ID, COL.FRIEND_REQUESTS,  q.frRecvAccepted),
         databases.listDocuments(DATABASE_ID, COL.POST_REACTIONS,   q.myLikes),
+        databases.listDocuments(DATABASE_ID, COL.POST_REACTIONS,   q.myUnlikes),
         databases.listDocuments(DATABASE_ID, COL.POST_REACTIONS,   q.myViews),
         databases.listDocuments(DATABASE_ID, COL.BOOKMARKS,        q.myBookmarks),
         databases.listDocuments(DATABASE_ID, COL.POST_UNLOCKS,     q.myUnlocks),
@@ -1153,16 +1316,33 @@ export function PostProvider({ children }: { children: ReactNode }) {
         setReceivedRequestUsernamesState(new Set(receivedResult.value.documents.map((r: any) => getUsernameById(r.from_user_id)).filter(Boolean) as string[]));
       }
       const friendNames = new Set<string>();
+      const friendIds = new Set<string>();
       if (acceptedSentResult.status === 'fulfilled') {
-        acceptedSentResult.value.documents.forEach((r: any) => { const u = getUsernameById(r.to_user_id); if (u) friendNames.add(u); });
+        acceptedSentResult.value.documents.forEach((r: any) => {
+          if (r.to_user_id) friendIds.add(r.to_user_id);
+          const u = getUsernameById(r.to_user_id);
+          if (u) friendNames.add(u);
+        });
       }
       if (acceptedReceivedResult.status === 'fulfilled') {
-        acceptedReceivedResult.value.documents.forEach((r: any) => { const u = getUsernameById(r.from_user_id); if (u) friendNames.add(u); });
+        acceptedReceivedResult.value.documents.forEach((r: any) => {
+          if (r.from_user_id) friendIds.add(r.from_user_id);
+          const u = getUsernameById(r.from_user_id);
+          if (u) friendNames.add(u);
+        });
+      }
+      friendUserIdsRef.current = friendIds;
+      connectionsHydratedForUserRef.current = userId;
+      if (typeof window !== 'undefined') {
+        try { localStorage.setItem(`${FRIEND_IDS_CACHE_PREFIX}${userId}`, JSON.stringify([...friendIds])); } catch {}
       }
       setFriendUsernamesState(friendNames);
 
       if (likesResult.status === 'fulfilled') {
         setLikedPostIdsState(new Set(likesResult.value.documents.map((r: any) => r.post_id).filter(Boolean)));
+      }
+      if (unlikesResult.status === 'fulfilled') {
+        setUnlikedPostIdsState(new Set(unlikesResult.value.documents.map((r: any) => r.post_id).filter(Boolean)));
       }
       if (viewsResult.status === 'fulfilled') {
         const dbViewedIds = viewsResult.value.documents.map((r: any) => r.post_id).filter(Boolean) as string[];
@@ -1280,7 +1460,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
           email: u.email || '',
           avatar: u.avatar_id ? getFileUrl(BUCKET.AVATARS, u.avatar_id) : avatarFallback(u.name || 'U'),
           cover: u.cover_id ? getFileUrl(BUCKET.COVERS, u.cover_id) : undefined,
-          isVerified: u.is_verified || false,
+          isVerified: isUserActivelyVerified(u),
           isGroup: false as const,
           isOnline: hasFreshPresence(u.is_online, u.last_seen_at),
           lastSeenAt: u.last_seen_at || null,
@@ -1946,7 +2126,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
     }, 15000);
 
     try {
-      const feedPromise = (hasWarmSnapshot || Boolean(storedSession)) ? loadFeed(cachedUser?.$id) : null;
+      const feedPromise = (hasWarmSnapshot && cachedUser?.$id) ? loadFeed(cachedUser.$id) : null;
       const storiesPromise = Boolean(storedSession) ? loadStories() : null;
       const campaignsPromise = Boolean(storedSession) ? loadCampaigns() : null;
       const meRes = await withStartupTimeout(authFetch('/api/auth/me'), 12000);
@@ -2454,53 +2634,53 @@ export function PostProvider({ children }: { children: ReactNode }) {
     }
   }, [toast, loadFeed, loadSocialGraph, loadConnections, loadStories, loadClusters, loadUserWithdrawals, loadCampaigns, loadChatReadReceipts, loadUnreadSignals, loadConversationMetadata]);
 
+  const refreshCurrentUser = useCallback(async (): Promise<User | null> => {
+    try {
+      const meRes = await authFetch('/api/auth/me', { cache: 'no-store' });
+      if (!meRes.ok) return null;
+      const meData = await safeJson<any>(meRes, null);
+      if (!meData?.authUser) return null;
+      const { authUser, profileDoc, hasSecurityPin: serverHasPin } = meData;
+      if (profileDoc?.$id) {
+        authorsCacheRef.current.set(profileDoc.$id, profileDoc);
+        authorsCacheFetchedAtRef.current.set(profileDoc.$id, Date.now());
+      }
+      const user = mapDocToUser(authUser, profileDoc);
+      setCurrentUserState(user);
+      offlineCache.saveUser(user);
+      if (serverHasPin !== undefined) setHasSecurityPin(Boolean(serverHasPin));
+      setPostsState(prev =>
+        prev.map(p =>
+          p.user?.$id === user.$id
+            ? { ...p, user: { ...p.user, isVerified: user.isVerified, name: user.name, avatar: user.avatar } }
+            : p
+        )
+      );
+      return user;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const signup = useCallback(async (data: any) => {
     setIsLoadingState(true);
     try {
       const vimoreId = data.vimoreId.includes('@') ? data.vimoreId : `${data.vimoreId}@vimore.cfd`;
-
-      // Create account and session server-side — avoids client-SDK platform check
-      // that rejects requests from unregistered domains (general_unauthorized_scope).
-      const registerRes = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: vimoreId, password: data.password, name: data.name }),
-      });
-      const registerData = await registerRes.json();
-      if (!registerRes.ok) {
-        throw new Error(registerData.error || 'Failed to create account.');
-      }
-
-      // Persist the session before treating this browser as signed in.
-      persistAppwriteSession(registerData.secret);
-      const { client: appwriteClient } = await import('@/lib/appwrite');
-      appwriteClient.setSession(registerData.secret);
-
-      // Construct a minimal auth user object from the server response.
-      // We don't call account.get() here — that would fail on unregistered domains.
-      const authUser = {
-        $id: registerData.userId,
-        email: vimoreId,
-        name: data.name,
-        emailVerification: false,
-        $createdAt: new Date().toISOString(),
-      } as any;
-
-      const parts = data.name.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim().split(/\s+/);
+      const parts = String(data.name || '').toLowerCase().replace(/[^a-z0-9\s]/g, '').trim().split(/\s+/);
       const idLocal = (vimoreId.split('@')[0] || '').toLowerCase().replace(/[^a-z0-9._]/g, '');
       const username = idLocal || (parts.length >= 2 ? `${parts[0]}.${parts[parts.length - 1]}` : parts[0]) || 'user';
       const referralCode = `VM${username.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
 
-      // Create the user profile document server-side (admin key bypasses collection perms)
-      const { authFetch } = await import('@/lib/auth-fetch');
-      const profileRes = await authFetch('/api/auth/create-profile', {
+      // Atomic server signup: creates Appwrite Auth + COL.USERS doc (with phone & 3x retry + rollback)
+      const registerRes = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          email: vimoreId,
+          password: data.password,
           name: data.name,
           username,
-          email: vimoreId,
-          phone: data.phone || null,
+          phone: data.phone || '',
           nationality: data.nationality || '',
           dob: data.dob || '',
           gender: data.gender || '',
@@ -2508,19 +2688,32 @@ export function PostProvider({ children }: { children: ReactNode }) {
           referredBy: data.referredBy || '',
         }),
       });
-      if (!profileRes.ok) {
-        const profileErr = await profileRes.json().catch(() => ({}));
-        throw Object.assign(new Error(profileErr.error || 'Failed to create user profile.'), {
-          code: typeof profileErr.code === 'number' ? profileErr.code : profileRes.status,
-        });
+      const registerData = await registerRes.json().catch(() => ({}));
+      if (!registerRes.ok || !registerData?.secret || !registerData?.profileDoc) {
+        throw new Error(registerData?.error || 'Signup failed, try again');
       }
-      const profileResult = await profileRes.json();
-      const assignedRole = profileResult.role || 'USER';
 
-      // Use the server-returned profile doc directly (avoids browser SDK platform scope failures)
-      const newDoc = profileResult.profileDoc || await databases.getDocument(DATABASE_ID, COL.USERS, authUser.$id);
+      // Persist session only after BOTH Auth + users doc are confirmed saved
+      persistAppwriteSession(registerData.secret);
+      resetDeadAppwriteSessionCleanup();
+      const { client: appwriteClient } = await import('@/lib/appwrite');
+      appwriteClient.setSession(registerData.secret);
+
+      const newDoc = registerData.profileDoc;
+      const authUser = {
+        $id: registerData.userId,
+        email: registerData.email || vimoreId,
+        name: data.name,
+        phone: registerData.phone || newDoc.phone || '',
+        emailVerification: false,
+        $createdAt: newDoc.join_date || new Date().toISOString(),
+      } as any;
+
+      authorsCacheRef.current.set(newDoc.$id, newDoc);
+      authorsCacheFetchedAtRef.current.set(newDoc.$id, Date.now());
       const user = mapDocToUser(authUser, newDoc);
       setCurrentUserState(user);
+      offlineCache.saveUser(user);
       setIsOffline(false);
 
       try {
@@ -2533,42 +2726,13 @@ export function PostProvider({ children }: { children: ReactNode }) {
       } catch { /* ignore */ }
 
       if (data.referredBy) {
-        try {
-          const referrerRes = await databases.listDocuments(DATABASE_ID, COL.USERS, [
-            Query.equal('username', data.referredBy), Query.limit(1),
-          ]);
-          const referrerDoc = referrerRes.documents[0];
-          if (referrerDoc) {
-            const referralBonus = 5000;
-            await Promise.allSettled([
-              databases.updateDocument(DATABASE_ID, COL.USERS, referrerDoc.$id, {
-                star_balance: (referrerDoc.star_balance || 0) + referralBonus,
-                referral_count: (referrerDoc.referral_count || 0) + 1,
-              }),
-              databases.createDocument(DATABASE_ID, COL.FOLLOWS, ID.unique(), {
-                follower_id: authUser.$id,
-                following_id: referrerDoc.$id,
-                follower_username: username,
-                following_username: referrerDoc.username,
-              }),
-              databases.createDocument(DATABASE_ID, COL.NOTIFICATIONS, ID.unique(), {
-                user_id: referrerDoc.$id,
-                type: 'SYSTEM',
-                title: 'Referral Bonus!',
-                content: `${data.name} (@${username}) joined via your referral link. You earned ${referralBonus} stars!`,
-                message: `${data.name} (@${username}) joined via your referral link. You earned ${referralBonus} stars!`,
-                is_read: false,
-              }),
-            ]);
-          }
-        } catch { /* referral processing failure should not block signup */ }
         try { localStorage.removeItem('vimore_referrer'); } catch { /* ignore */ }
       }
 
       await Promise.allSettled([
-        loadFeed(),
+        loadFeed(authUser.$id),
         loadSocialGraph(authUser.$id),
-        loadConnections(authUser.$id, username),
+        loadConnections(authUser.$id, newDoc.username || username),
         loadStories(),
         loadClusters(authUser.$id),
         loadCampaigns(),
@@ -2581,7 +2745,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
     } catch (err: any) {
       setIsLoadingState(false);
       logAppwriteError('signup', err);
-      const msg = formatErrorDescription(err, null) || 'Signup failed. Please try again.';
+      const msg = formatErrorDescription(err, null) || err?.message || 'Signup failed, try again';
       return { success: false, message: msg };
     }
   }, [toast, loadFeed, loadSocialGraph, loadConnections, loadStories, loadClusters, loadCampaigns, loadChatReadReceipts]);
@@ -3079,8 +3243,8 @@ export function PostProvider({ children }: { children: ReactNode }) {
     setUnlikedPostIdsState(prev => { const n = new Set(prev); n.delete(id); return n; });
     setPostsState(prev => prev.map(p => p.$id === id ? {
       ...p,
-      likes: Math.max(0, p.likes + (wasLiked ? -1 : 1)),
-      unlikes: wasUnliked ? Math.max(0, p.unlikes - 1) : p.unlikes,
+      likes: optimisticLikes,
+      unlikes: optimisticUnlikes,
     } : p));
     setPostCountOverrides(prev => ({
       ...prev,
@@ -3092,22 +3256,31 @@ export function PostProvider({ children }: { children: ReactNode }) {
       const res = await authFetch('/api/post/reaction', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ postId: id, action }),
+        body: JSON.stringify({ targetId: id, postId: id, targetType: 'post', action }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw Object.assign(new Error(data?.error || 'Reaction failed'), { status: res.status });
-      // Sync server-confirmed counts
+      const serverLikes = typeof data.likesCount === 'number' ? data.likesCount : optimisticLikes;
+      const serverUnlikes = typeof data.unlikesCount === 'number' ? data.unlikesCount : optimisticUnlikes;
+      if (typeof data.isLiked === 'boolean') {
+        setLikedPostIdsState(prev => {
+          const n = new Set(prev);
+          if (data.isLiked) n.add(id);
+          else n.delete(id);
+          return n;
+        });
+      }
       setPostsState(prev => prev.map(p => p.$id === id ? {
         ...p,
-        likes: data.likesCount ?? p.likes,
-        unlikes: data.unlikesCount ?? p.unlikes,
+        likes: serverLikes,
+        unlikes: serverUnlikes,
       } : p));
       setPostCountOverrides(prev => ({
         ...prev,
         [id]: {
           ...(prev[id] || {}),
-          likes: data.likesCount ?? optimisticLikes,
-          unlikes: data.unlikesCount ?? optimisticUnlikes,
+          likes: serverLikes,
+          unlikes: serverUnlikes,
         },
       }));
       if (!wasLiked) {
@@ -3133,8 +3306,8 @@ export function PostProvider({ children }: { children: ReactNode }) {
       if (wasUnliked) setUnlikedPostIdsState(prev => new Set(prev).add(id));
       setPostsState(prev => prev.map(p => p.$id === id ? {
         ...p,
-        likes: Math.max(0, p.likes + (wasLiked ? 1 : -1)),
-        unlikes: wasUnliked ? p.unlikes + 1 : p.unlikes,
+        likes: baseLikes,
+        unlikes: baseUnlikes,
       } : p));
       setPostCountOverrides(prev => ({
         ...prev,
@@ -3143,7 +3316,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
       if (isSessionExpiredError(err)) {
         redirectToLoginOnce();
       } else {
-        toast({ variant: 'destructive', title: 'Reaction Failed', description: formatErrorDescription(err, currentUser?.role) });
+        toast({ variant: 'destructive', title: 'Try again', description: 'Could not save your reaction. Please try again.' });
       }
     } finally {
       pendingReactionIdsRef.current.delete(id);
@@ -3166,8 +3339,8 @@ export function PostProvider({ children }: { children: ReactNode }) {
     setLikedPostIdsState(prev => { const n = new Set(prev); n.delete(id); return n; });
     setPostsState(prev => prev.map(p => p.$id === id ? {
       ...p,
-      unlikes: Math.max(0, p.unlikes + (wasUnliked ? -1 : 1)),
-      likes: wasLiked ? Math.max(0, p.likes - 1) : p.likes,
+      unlikes: optimisticUnlikes,
+      likes: optimisticLikes,
     } : p));
     setPostCountOverrides(prev => ({
       ...prev,
@@ -3179,22 +3352,31 @@ export function PostProvider({ children }: { children: ReactNode }) {
       const res = await authFetch('/api/post/reaction', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ postId: id, action }),
+        body: JSON.stringify({ targetId: id, postId: id, targetType: 'post', action }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw Object.assign(new Error(data?.error || 'Reaction failed'), { status: res.status });
-      // Sync server-confirmed counts
+      const serverLikes = typeof data.likesCount === 'number' ? data.likesCount : optimisticLikes;
+      const serverUnlikes = typeof data.unlikesCount === 'number' ? data.unlikesCount : optimisticUnlikes;
+      if (typeof data.isUnliked === 'boolean') {
+        setUnlikedPostIdsState(prev => {
+          const n = new Set(prev);
+          if (data.isUnliked) n.add(id);
+          else n.delete(id);
+          return n;
+        });
+      }
       setPostsState(prev => prev.map(p => p.$id === id ? {
         ...p,
-        likes: data.likesCount ?? p.likes,
-        unlikes: data.unlikesCount ?? p.unlikes,
+        likes: serverLikes,
+        unlikes: serverUnlikes,
       } : p));
       setPostCountOverrides(prev => ({
         ...prev,
         [id]: {
           ...(prev[id] || {}),
-          likes: data.likesCount ?? optimisticLikes,
-          unlikes: data.unlikesCount ?? optimisticUnlikes,
+          likes: serverLikes,
+          unlikes: serverUnlikes,
         },
       }));
     } catch (err: any) {
@@ -3203,8 +3385,8 @@ export function PostProvider({ children }: { children: ReactNode }) {
       if (wasLiked) setLikedPostIdsState(prev => new Set(prev).add(id));
       setPostsState(prev => prev.map(p => p.$id === id ? {
         ...p,
-        unlikes: Math.max(0, p.unlikes + (wasUnliked ? 1 : -1)),
-        likes: wasLiked ? p.likes + 1 : p.likes,
+        unlikes: baseUnlikes,
+        likes: baseLikes,
       } : p));
       setPostCountOverrides(prev => ({
         ...prev,
@@ -3213,10 +3395,59 @@ export function PostProvider({ children }: { children: ReactNode }) {
       if (isSessionExpiredError(err)) {
         redirectToLoginOnce();
       } else {
-        toast({ variant: 'destructive', title: 'Reaction Failed', description: formatErrorDescription(err, currentUser?.role) });
+        toast({ variant: 'destructive', title: 'Try again', description: 'Could not save your reaction. Please try again.' });
       }
     } finally {
       pendingReactionIdsRef.current.delete(id);
+    }
+  };
+
+  const toggleLikeComment = async (commentId: string, currentLikes?: number) => {
+    if (!currentUser) return;
+    if (pendingReactionIdsRef.current.has(commentId)) return;
+    pendingReactionIdsRef.current.add(commentId);
+
+    const wasLiked = likedPostIds.has(commentId);
+    const existingComment = activeComments.find(c => c.$id === commentId) || streamedComments.find(c => c.$id === commentId);
+    const baseLikes = currentLikes ?? existingComment?.likes ?? 0;
+    const optimisticLikes = Math.max(0, baseLikes + (wasLiked ? -1 : 1));
+
+    setLikedPostIdsState(prev => { const n = new Set(prev); if (wasLiked) n.delete(commentId); else n.add(commentId); return n; });
+    setActiveComments(prev => prev.map(c => c.$id === commentId ? { ...c, likes: optimisticLikes } : c));
+    setStreamedComments(prev => prev.map(c => c.$id === commentId ? { ...c, likes: optimisticLikes } : c));
+
+    try {
+      const action = wasLiked ? 'remove-like' : 'like';
+      const res = await authFetch('/api/post/reaction', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetId: commentId, postId: commentId, targetType: 'comment', action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw Object.assign(new Error(data?.error || 'Reaction failed'), { status: res.status });
+      const serverLikes = typeof data.likesCount === 'number' ? data.likesCount : optimisticLikes;
+      if (typeof data.isLiked === 'boolean') {
+        setLikedPostIdsState(prev => {
+          const n = new Set(prev);
+          if (data.isLiked) n.add(commentId);
+          else n.delete(commentId);
+          return n;
+        });
+      }
+      setActiveComments(prev => prev.map(c => c.$id === commentId ? { ...c, likes: serverLikes } : c));
+      setStreamedComments(prev => prev.map(c => c.$id === commentId ? { ...c, likes: serverLikes } : c));
+    } catch (err: any) {
+      logAppwriteError('toggleLikeComment', err);
+      setLikedPostIdsState(prev => { const n = new Set(prev); if (wasLiked) n.add(commentId); else n.delete(commentId); return n; });
+      setActiveComments(prev => prev.map(c => c.$id === commentId ? { ...c, likes: baseLikes } : c));
+      setStreamedComments(prev => prev.map(c => c.$id === commentId ? { ...c, likes: baseLikes } : c));
+      if (isSessionExpiredError(err)) {
+        redirectToLoginOnce();
+      } else {
+        toast({ variant: 'destructive', title: 'Try again', description: 'Could not save your like. Please try again.' });
+      }
+    } finally {
+      pendingReactionIdsRef.current.delete(commentId);
     }
   };
 
@@ -3906,32 +4137,35 @@ export function PostProvider({ children }: { children: ReactNode }) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data?.error || 'Verification failed');
+      throw new Error(data?.error || 'Payment failed');
     }
     if (data.alreadyVerified) {
+      await refreshCurrentUser();
       toast({ title: "Already Verified ✅", description: "Your account is already verified." });
       return;
     }
-    // Deduct balance optimistically now that server confirmed
+    if (data.status !== 'ACTIVE') {
+      throw new Error(data?.error || 'Payment failed');
+    }
+
     if (typeof data.newBalance === 'number') {
       setCurrentUserState(prev => {
         if (!prev) return null;
-        return {
+        const nextUser: User = {
           ...prev,
-          isVerified: data.status === 'ACTIVE' ? true : prev.isVerified,
-          hasEverBeenVerified: data.status === 'ACTIVE' ? true : prev.hasEverBeenVerified,
-          verificationExpiry: data.verificationExpiry || prev.verificationExpiry,
+          isVerified: true,
+          hasEverBeenVerified: true,
+          verificationExpiry: data.verificationExpiry || Date.now() + 30 * 24 * 60 * 60 * 1000,
           ...(currency === 'DIAMOND'
             ? { diamondBalance: data.newBalance, creditBalance: data.newBalance }
             : { starBalance: data.newBalance }),
         };
+        offlineCache.saveUser(nextUser);
+        return nextUser;
       });
     }
-    toast({
-      title: "Verification Active ✅",
-      description: "Your verification badge is live for 30 days.",
-    });
-  }, [currentUser, toast]);
+    await refreshCurrentUser();
+  }, [currentUser, toast, refreshCurrentUser]);
 
   const fetchProfileByUsername = useCallback(async (username: string): Promise<User | null> => {
     try {
@@ -3979,56 +4213,131 @@ export function PostProvider({ children }: { children: ReactNode }) {
   }): Promise<{ posts: Post[]; phase: 'connections' | 'global'; connCursor: string | null; globalCursor: string | null; hasMore: boolean; error?: string }> => {
     const { globalCursor, limit } = params;
     const batchLimit = limit ?? (globalCursor ? 2 : 3);
+    const REEL_POOL_LIMIT = 60;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return { posts: [], phase: 'global', connCursor: null, globalCursor, hasMore: true, error: 'No connection' };
     }
-    if (!globalCursor) {
-      fetchedReelIdsRef.current = new Set();
-    }
 
-    try {
-      let res;
+    const queryReelsBatch = async (extraQueries: any[]) => {
       try {
-        res = await databases.listDocuments(DATABASE_ID, COL.POSTS, [
+        return await databases.listDocuments(DATABASE_ID, COL.POSTS, [
+          ...extraQueries,
           Query.or([Query.equal('type', 'reel'), Query.isNotNull('video_id')]),
           Query.orderDesc('$createdAt'),
-          ...(globalCursor ? [Query.cursorAfter(globalCursor)] : []),
-          Query.limit(batchLimit),
+          Query.limit(REEL_POOL_LIMIT),
         ]);
       } catch {
-        res = await databases.listDocuments(DATABASE_ID, COL.POSTS, [
+        return await databases.listDocuments(DATABASE_ID, COL.POSTS, [
+          ...extraQueries,
           Query.equal('type', 'reel'),
           Query.orderDesc('$createdAt'),
-          ...(globalCursor ? [Query.cursorAfter(globalCursor)] : []),
-          Query.limit(batchLimit),
+          Query.limit(REEL_POOL_LIMIT),
         ]);
       }
+    };
 
-      const docs = res.documents || [];
-      if (docs.length === 0) {
+    try {
+      const { uid, followingIds, friendIds } = await resolveFeedConnections();
+      const priorityIds = Array.from(new Set([...followingIds, ...friendIds]))
+        .filter((id) => Boolean(id) && id !== uid)
+        .slice(0, 100);
+
+      if (!globalCursor) {
+        fetchedReelIdsRef.current = new Set();
+        queuedReelIdsRef.current = new Set();
+        rankedReelsQueueRef.current = [];
+        reelsServerCursorRef.current = null;
+        reelsServerExhaustedRef.current = false;
+
+        const [globalRes, followedRes] = await Promise.all([
+          queryReelsBatch([]),
+          priorityIds.length > 0
+            ? queryReelsBatch([Query.equal('user_id', priorityIds)]).catch(() => ({ documents: [] as any[] }))
+            : Promise.resolve({ documents: [] as any[] }),
+        ]);
+
+        const globalDocs = globalRes.documents || [];
+        reelsServerCursorRef.current = globalDocs.length > 0 ? globalDocs[globalDocs.length - 1].$id : null;
+        reelsServerExhaustedRef.current = globalDocs.length < REEL_POOL_LIMIT;
+
+        const candidateMap = new Map<string, any>();
+        for (const doc of [...(followedRes.documents || []), ...globalDocs]) {
+          if (doc?.$id && !candidateMap.has(doc.$id)) {
+            candidateMap.set(doc.$id, doc);
+            queuedReelIdsRef.current.add(doc.$id);
+          }
+        }
+
+        const ranked = rankFeedDocs(Array.from(candidateMap.values()), {
+          currentUserId: uid,
+          followingIds,
+          friendIds,
+          seed: reelsRankSeedRef.current,
+        });
+
+        const firstDocs = ranked.slice(0, batchLimit);
+        rankedReelsQueueRef.current = ranked.slice(batchLimit);
+        firstDocs.forEach((d: any) => fetchedReelIdsRef.current.add(d.$id));
+
+        const hasMore = rankedReelsQueueRef.current.length > 0 || !reelsServerExhaustedRef.current;
+        const nextCursor = hasMore ? (reelsServerCursorRef.current || '__queued__') : null;
+
         return {
-          posts: [],
+          posts: firstDocs.length > 0 ? await withAuthors(firstDocs) : [],
           phase: 'global',
           connCursor: null,
-          globalCursor,
-          hasMore: false,
+          globalCursor: nextCursor,
+          hasMore,
         };
       }
 
-      for (const d of docs) fetchedReelIdsRef.current.add(d.$id);
-      const lastReelId = docs[docs.length - 1].$id;
+      while (
+        rankedReelsQueueRef.current.length < batchLimit &&
+        !reelsServerExhaustedRef.current &&
+        reelsServerCursorRef.current
+      ) {
+        const res = await queryReelsBatch([Query.cursorAfter(reelsServerCursorRef.current)]);
+        const batch = res.documents || [];
+        reelsServerCursorRef.current = batch.length > 0 ? batch[batch.length - 1].$id : reelsServerCursorRef.current;
+        if (batch.length < REEL_POOL_LIMIT) {
+          reelsServerExhaustedRef.current = true;
+        }
+        const unseenBatch = batch.filter((d: any) => {
+          if (!d?.$id || queuedReelIdsRef.current.has(d.$id)) return false;
+          queuedReelIdsRef.current.add(d.$id);
+          return true;
+        });
+        if (unseenBatch.length > 0) {
+          const rankedBatch = rankFeedDocs(unseenBatch, {
+            currentUserId: uid,
+            followingIds,
+            friendIds,
+            seed: reelsRankSeedRef.current,
+          });
+          rankedReelsQueueRef.current.push(...rankedBatch);
+        }
+        if (batch.length === 0) {
+          reelsServerExhaustedRef.current = true;
+          break;
+        }
+      }
+
+      const docs = rankedReelsQueueRef.current.splice(0, batchLimit);
+      docs.forEach((d: any) => fetchedReelIdsRef.current.add(d.$id));
+      const hasMore = rankedReelsQueueRef.current.length > 0 || !reelsServerExhaustedRef.current;
+      const nextCursor = hasMore ? (reelsServerCursorRef.current || '__queued__') : null;
 
       return {
-        posts: await withAuthors(docs),
+        posts: docs.length > 0 ? await withAuthors(docs) : [],
         phase: 'global',
         connCursor: null,
-        globalCursor: lastReelId,
-        hasMore: docs.length === batchLimit,
+        globalCursor: nextCursor,
+        hasMore,
       };
     } catch {
       return { posts: [], phase: 'global', connCursor: null, globalCursor, hasMore: true, error: 'No connection' };
     }
-  }, [withAuthors]);
+  }, [resolveFeedConnections, withAuthors]);
 
   const searchAllUsers = useCallback(async (query: string): Promise<User[]> => {
     if (!query.trim()) return [];
@@ -4078,7 +4387,40 @@ export function PostProvider({ children }: { children: ReactNode }) {
         Query.orderAsc('$createdAt'),
         Query.limit(100),
       ]);
-      setActiveComments(result.documents.map(mapDocToComment));
+      const mapped = result.documents.map(mapDocToComment);
+      const commentIds = mapped.map(c => c.$id).filter(Boolean);
+      if (commentIds.length > 0) {
+        try {
+          const rxRes = await databases.listDocuments(DATABASE_ID, COL.POST_REACTIONS, [
+            Query.equal('post_id', commentIds.slice(0, 100)),
+            Query.equal('reaction_type', 'LIKE'),
+            Query.limit(500),
+          ]);
+          const countMap: Record<string, number> = {};
+          const uid = currentUserRef.current?.$id;
+          const myLikedCommentIds: string[] = [];
+          for (const rx of rxRes.documents as any[]) {
+            if (!rx.post_id) continue;
+            countMap[rx.post_id] = (countMap[rx.post_id] || 0) + 1;
+            if (uid && rx.user_id === uid) {
+              myLikedCommentIds.push(rx.post_id);
+            }
+          }
+          for (const c of mapped) {
+            if (typeof countMap[c.$id] === 'number') {
+              c.likes = countMap[c.$id];
+            }
+          }
+          if (myLikedCommentIds.length > 0) {
+            setLikedPostIdsState(prev => {
+              const next = new Set(prev);
+              myLikedCommentIds.forEach(cid => next.add(cid));
+              return next;
+            });
+          }
+        } catch { /* fallback to stored likes_count */ }
+      }
+      setActiveComments(mapped);
     } catch { /* ignore */ }
   }, []);
 
@@ -4672,12 +5014,12 @@ export function PostProvider({ children }: { children: ReactNode }) {
     referralLink: (typeof window !== 'undefined' ? window.location.origin : 'https://www.vimore.cfd') + "/join/" + (currentUser?.username || "guest"),
     activeSubscriptions, chatMessages,
 
-    login, signup, logout, checkSession,
+    login, signup, logout, checkSession, refreshCurrentUser,
     resetPassword: async (userId: string, secret: string, password: string) => {
       await account.updateRecovery(userId, secret, password);
     },
     uploadMedia,
-    addPost, deletePost, editPost, deleteMessage, editMessage, toggleLikePost, toggleUnlikePost,
+    addPost, deletePost, editPost, deleteMessage, editMessage, toggleLikePost, toggleUnlikePost, toggleLikeComment,
     markChatMessageViewed,
     toggleSavePost: async (id: string) => {
       const wasSaved = savedPostIds.has(id);
@@ -4974,7 +5316,7 @@ export function PostProvider({ children }: { children: ReactNode }) {
       if (!currentUser) return { status: 'insufficient_balance' as const, balance: 0 };
       const balance = currentUser.creditBalance ?? currentUser.diamondBalance ?? 0;
       const COST = CREDIT_PRICES.verification;
-      if (currentUser.isVerified && currentUser.verificationExpiry && currentUser.verificationExpiry > Date.now()) {
+      if (isUserActivelyVerified(currentUser)) {
         return { status: 'already_verified' as const, expiry: currentUser.verificationExpiry };
       }
       if (balance < COST) {
@@ -4990,21 +5332,28 @@ export function PostProvider({ children }: { children: ReactNode }) {
         if (String(data?.error || '').toLowerCase().includes('insufficient')) {
           return { status: 'insufficient_balance' as const, balance };
         }
-        throw new Error(data?.error || 'Verification failed');
+        throw new Error(data?.error || 'Payment failed');
       }
       if (data.alreadyVerified) {
+        await refreshCurrentUser();
         return { status: 'already_verified' as const, expiry: data.verificationExpiry };
       }
       const newBalance = typeof data.newBalance === 'number' ? data.newBalance : Math.max(0, balance - COST);
       const newExpiryMs = data.verificationExpiry || Date.now() + 30 * 24 * 60 * 60 * 1000;
-      setCurrentUserState(prev => prev ? {
-        ...prev,
-        isVerified: true,
-        hasEverBeenVerified: true,
-        diamondBalance: newBalance,
-        creditBalance: newBalance,
-        verificationExpiry: newExpiryMs,
-      } : null);
+      setCurrentUserState(prev => {
+        if (!prev) return null;
+        const nextUser: User = {
+          ...prev,
+          isVerified: true,
+          hasEverBeenVerified: true,
+          diamondBalance: newBalance,
+          creditBalance: newBalance,
+          verificationExpiry: newExpiryMs,
+        };
+        offlineCache.saveUser(nextUser);
+        return nextUser;
+      });
+      await refreshCurrentUser();
       return { status: 'success' as const, expiry: newExpiryMs, balance: newBalance };
     },
     refreshAdminData,

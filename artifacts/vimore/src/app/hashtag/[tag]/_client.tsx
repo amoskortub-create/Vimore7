@@ -8,6 +8,7 @@ import { MainNav } from "@/components/layout/main-nav";
 import { PostCard } from "@/components/post/post-card";
 import { usePosts } from "@/context/PostContext";
 import { databases, Query, COL, DATABASE_ID, BUCKET, getFileUrl } from "@/lib/appwrite";
+import { isUserActivelyVerified } from "@/lib/verification";
 import { cn } from "@/lib/utils";
 import { Hash, TrendingUp, Loader2, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -70,7 +71,7 @@ export default function HashtagPage() {
         name: author.name || 'Unknown',
         username: author.username || 'unknown',
         avatar: author.avatar_id ? getFileUrl(BUCKET.AVATARS, author.avatar_id) : '',
-        isVerified: author.is_verified || false,
+        isVerified: isUserActivelyVerified(author),
         followers: author.followers_count || 0,
       } : { name: 'Unknown', username: 'unknown', avatar: '', isVerified: false },
       content: doc.content || '',

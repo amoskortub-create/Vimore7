@@ -39,7 +39,9 @@ import { useLive, type LiveStreamDoc } from "@/context/LiveContext";
 import { LiveReelsCard } from "@/components/live/LivePreviewWidgets";
 import { useAdPortal } from "@/context/AdPortalContext";
 import { useSeekableVideo, toSeekableVideoUrl } from "@/hooks/use-seekable-video";
+import { isUserActivelyVerified } from "@/lib/verification";
 import { VideoSeekBar } from "@/components/ui/video-seek-bar";
+import { computePostEngagement } from "@/lib/feed-ranking";
 import {
   buildRandomAdSlots,
   isCampaignActiveAndValid,
@@ -488,6 +490,7 @@ const ReelItem = memo(function ReelItem({
     currentUser,
     isPostLiked,
     toggleLikePost,
+    postCountOverrides,
     isFriend,
     isRequestSent,
     sendFriendRequest,
@@ -507,7 +510,6 @@ const ReelItem = memo(function ReelItem({
   const [hasVideoError, setHasVideoError] = useState(false);
   const [seekFlash, setSeekFlash] = useState<'left' | 'right' | null>(null);
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
-  const [localLikes, setLocalLikes] = useState(reel.likes || 0);
   const [isCaptionExpanded, setIsCaptionExpanded] = useState(false);
   const lastTapRef = useRef(0);
   const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -525,10 +527,7 @@ const ReelItem = memo(function ReelItem({
     },
   });
   const { isPlaying, duration, displayTime, isDragging, isSeekingLoading, seekTo, togglePlay, resetPosition } = seek;
-
-  useEffect(() => {
-    setLocalLikes(reel.likes || 0);
-  }, [reel.likes]);
+  const displayLikes = postCountOverrides[reel.$id]?.likes ?? reel.likes ?? 0;
 
   useEffect(() => {
     setHasVideoError(false);
@@ -700,8 +699,7 @@ const ReelItem = memo(function ReelItem({
       } else {
         triggerHaptic(30);
         if (!isLiked) {
-          setLocalLikes(prev => prev + 1);
-          toggleLikePost(reel.$id);
+          toggleLikePost(reel.$id, { likes: displayLikes, unlikes: reel.unlikes || 0 });
         }
         setShowHeart(true);
         if (heartTimerRef.current) clearTimeout(heartTimerRef.current);
@@ -897,10 +895,9 @@ const ReelItem = memo(function ReelItem({
             <ActionBtn
               onClick={() => {
                 triggerHaptic(20);
-                setLocalLikes(prev => Math.max(0, prev + (isLiked ? -1 : 1)));
-                toggleLikePost(reel.$id);
+                toggleLikePost(reel.$id, { likes: displayLikes, unlikes: reel.unlikes || 0 });
               }}
-              label={fmt(localLikes)}
+              label={fmt(displayLikes)}
               glow={isLiked ? "shadow-rose-500/30" : undefined}
             >
               <Heart className={cn("w-6 h-6 transition-all", isLiked ? "text-rose-500 fill-rose-500 scale-110" : "text-white")} />
@@ -985,7 +982,7 @@ const ReelItem = memo(function ReelItem({
             >
               <span className="text-white font-black text-sm drop-shadow">{displayName}</span>
               <span className="text-white/60 text-xs">@{username}</span>
-              {reel.user?.isVerified && (
+              {isUserActivelyVerified(reel.user) && (
                 <div className="w-4 h-4 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
                   <Check className="w-2.5 h-2.5 text-white" />
                 </div>
@@ -1136,18 +1133,11 @@ export default function ReelsPage() {
     });
   }, [reels]);
 
-  /* ── Following feed: videos from people the user is following, ranked strictly by latest ── */
+  /* ── Following feed: videos from people the user is following, ranked by engagement ── */
   const followingSorted = useMemo(() => {
-    const getCreatedTime = (p: Post) => {
-      if (p.$createdAt) {
-        const ms = new Date(p.$createdAt).getTime();
-        if (!Number.isNaN(ms)) return ms;
-      }
-      return 0;
-    };
     return reels
       .filter(r => isFollowingAuthor(r))
-      .sort((a, b) => getCreatedTime(b) - getCreatedTime(a));
+      .sort((a, b) => computePostEngagement(b) - computePostEngagement(a));
   }, [reels, isFollowingAuthor]);
 
   /* ── Synchronized random campaign injection into forYou reel feed ── */

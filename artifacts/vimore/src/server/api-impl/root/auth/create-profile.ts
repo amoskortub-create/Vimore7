@@ -4,6 +4,8 @@ import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
 import { COL } from '@/lib/appwrite';
 import { getAuthenticatedProfile } from '@/lib/server-helpers';
 
+import { normalizePhoneE164 } from '@/lib/phone';
+
 export async function POST(req: NextRequest) {
   try {
     const session = await getAuthenticatedProfile(req);
@@ -12,15 +14,25 @@ export async function POST(req: NextRequest) {
     }
 
     const db = getAdminDatabases();
+    const body = await req.json().catch(() => ({}));
+    const resolvedPhone =
+      normalizePhoneE164(body.phone, body.nationality) ||
+      (session.authUser.phone ? normalizePhoneE164(session.authUser.phone) || String(session.authUser.phone).trim() : '');
+
     if (session.profileDoc) {
+      let profileDoc = session.profileDoc;
+      if ((!profileDoc.phone || String(profileDoc.phone).trim() === '') && resolvedPhone) {
+        profileDoc = await db
+          .updateDocument(DATABASE_ID, COL.USERS, profileDoc.$id, { phone: resolvedPhone })
+          .catch(() => ({ ...profileDoc, phone: resolvedPhone }));
+      }
       return NextResponse.json({
         ok: true,
-        role: String(session.profileDoc.role || 'USER'),
-        profileDoc: session.profileDoc,
+        role: String(profileDoc.role || 'USER'),
+        profileDoc,
       });
     }
 
-    const body = await req.json().catch(() => ({}));
     const email = String(body.email || session.authUser.email || '').trim().toLowerCase();
     const emailLocal = (email.split('@')[0] || 'user')
       .toLowerCase()
@@ -62,7 +74,7 @@ export async function POST(req: NextRequest) {
         .toUpperCase()}`;
 
     const now = new Date().toISOString();
-    const phone = body.phone ? String(body.phone).trim() : '';
+    const phone = resolvedPhone;
 
     const profileData: Record<string, any> = {
       name: String(body.name || session.authUser.name || username).trim(),
@@ -76,6 +88,7 @@ export async function POST(req: NextRequest) {
       referral_count: 0,
       role: 'USER',
       diamond_balance: 0,
+      credit_balance: 0,
       gold_balance: 0,
       star_balance: 0,
       followers_count: 0,

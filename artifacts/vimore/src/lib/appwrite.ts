@@ -40,6 +40,7 @@ export const COL = {
   VIMORE_PAYMENTS: 'vimore_payments',
   SUBSCRIPTIONS: 'subscriptions',
   VERIFICATION_RECORDS: 'verification_records',
+  VERIFICATION_PURCHASES: 'verification_purchases',
   REFERRALS: 'referrals',
   REPORTS: 'reports',
   SUPPORT_TICKETS: 'support_tickets',

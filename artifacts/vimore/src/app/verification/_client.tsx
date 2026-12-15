@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { 
   ArrowLeft, 
   CheckCircle2, 
@@ -26,17 +26,27 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 import ProfileLoading from "../profile/loading";
 import { CREDIT_PRICES } from "@/lib/credit-pricing";
+import { isUserActivelyVerified, isUserVerificationExpired } from "@/lib/verification";
 
 export default function VerificationHub() {
-  const { currentUser, verifyUser, triggerHaptic, isLoading } = usePosts();
+  const { currentUser, verifyUser, refreshCurrentUser, triggerHaptic, isLoading } = usePosts();
   const { addSignal } = useNotifications();
   const { toast } = useToast();
 
   const [currencyChoice, setCurrencyChoice] = useState<'DIAMOND' | 'STAR'>('DIAMOND');
   const [isVerifying, setIsVerifying] = useState(false);
 
+  useEffect(() => {
+    void refreshCurrentUser();
+  }, [refreshCurrentUser]);
+
+  const isActivelyVerified = isUserActivelyVerified(currentUser);
   // Keep the credit price fixed for every verification purchase.
-  const isRenewal = !!(currentUser && currentUser.hasEverBeenVerified && !currentUser.isVerified);
+  const isRenewal = !!(
+    currentUser &&
+    !isActivelyVerified &&
+    (isUserVerificationExpired(currentUser) || currentUser.hasEverBeenVerified)
+  );
 
   const pricing = useMemo(() => {
     return isRenewal
@@ -88,7 +98,11 @@ export default function VerificationHub() {
         description: "Your verification badge is now active for 30 days."
       });
     } catch (e: any) {
-      toast({ variant: "destructive", title: "Error", description: e.message });
+      toast({
+        variant: "destructive",
+        title: "Payment failed",
+        description: e?.message || "Payment failed",
+      });
     } finally {
       setIsVerifying(false);
     }
@@ -181,18 +195,20 @@ export default function VerificationHub() {
                 <AvatarImage src={currentUser.avatar} />
                 <AvatarFallback className="bg-white/20 text-white text-xl font-black">{currentUser.name?.[0] || 'U'}</AvatarFallback>
               </Avatar>
-              <div className="absolute -bottom-1 -right-1 z-20 bg-white rounded-full p-1 shadow-lg">
-                <CheckCircle2 className="h-5 w-5 text-primary fill-primary" />
-              </div>
+              {isActivelyVerified && (
+                <div className="absolute -bottom-1 -right-1 z-20 bg-white rounded-full p-1 shadow-lg">
+                  <CheckCircle2 className="h-5 w-5 text-primary fill-primary" />
+                </div>
+              )}
             </div>
 
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 mb-1">
                 <h2 className="text-xl font-black tracking-tight truncate">{currentUser.name}</h2>
-                {currentUser.isVerified && <CheckCircle2 className="h-5 w-5 fill-white text-primary shrink-0" />}
+                {isActivelyVerified && <CheckCircle2 className="h-5 w-5 fill-white text-primary shrink-0" />}
               </div>
               <p className="text-white/70 text-xs font-medium mb-3">@{currentUser.username || currentUser.name}</p>
-              {currentUser.isVerified ? (
+              {isActivelyVerified ? (
                 <div className="inline-flex items-center gap-1.5 bg-white/20 border border-white/30 rounded-full px-3 py-1">
                   <CheckCircle2 className="h-3.5 w-3.5 fill-white text-primary" />
                   <span className="text-[11px] font-black uppercase tracking-wider">Badge Active</span>
@@ -375,21 +391,21 @@ export default function VerificationHub() {
           <Button
             className={cn(
               "w-full h-14 rounded-2xl font-black text-base tracking-wide shadow-lg transition-all duration-200 active:scale-[0.98]",
-              hasBalance && !isVerifying && !currentUser.isVerified
+              hasBalance && !isVerifying && !isActivelyVerified
                 ? "bg-primary text-white shadow-primary/25 hover:-translate-y-0.5 hover:shadow-primary/35"
                 : "bg-secondary text-muted-foreground/50 cursor-not-allowed shadow-none"
             )}
-            disabled={!hasBalance || isVerifying || currentUser.isVerified}
+            disabled={!hasBalance || isVerifying || isActivelyVerified}
             onClick={handleVerificationRequest}
           >
             {isVerifying ? (
               <><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Processing...</>
-            ) : currentUser.isVerified ? (
+            ) : isActivelyVerified ? (
               <><CheckCircle2 className="mr-2 h-5 w-5 fill-current" /> Badge Already Active</>
             ) : !hasBalance ? (
               <><Zap className="mr-2 h-5 w-5" /> Insufficient Balance</>
             ) : (
-              <><BadgeCheck className="mr-2 h-5 w-5" /> Get Verified — {currencyChoice === 'DIAMOND' ? `${pricing.diamond} Credits` : `${pricing.star.toLocaleString()} Stars`}</>
+              <><BadgeCheck className="mr-2 h-5 w-5" /> {isRenewal ? "Renew" : "Get Verified"} — {currencyChoice === 'DIAMOND' ? `${pricing.diamond} Credits` : `${pricing.star.toLocaleString()} Stars`}</>
             )}
           </Button>
 

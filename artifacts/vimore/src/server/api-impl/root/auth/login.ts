@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Query } from 'node-appwrite';
 import { DATABASE_ID, getAdminDatabases, getAdminUsers } from '@/lib/appwrite-server';
 import { COL } from '@/lib/appwrite';
+import { normalizePhoneE164 } from '@/lib/phone';
 import {
   APPWRITE_ENDPOINT,
   APPWRITE_PROJECT_ID,
@@ -175,7 +176,61 @@ export async function POST(req: NextRequest) {
 
     try {
       const db = getAdminDatabases();
-      const profileDoc = await db.getDocument(DATABASE_ID, COL.USERS, userId);
+      const adminUsers = getAdminUsers();
+      const authUser = await adminUsers.get(userId).catch(() => null);
+      const identifierPhone = /^[+\d][\d\s\-()]{5,}$/.test(rawIdentifier)
+        ? normalizePhoneE164(rawIdentifier)
+        : null;
+      const resolvedPhone =
+        (authUser?.phone ? normalizePhoneE164(authUser.phone) || String(authUser.phone).trim() : '') ||
+        identifierPhone ||
+        '';
+
+      let profileDoc: any = await db.getDocument(DATABASE_ID, COL.USERS, userId).catch(() => null);
+      if (!profileDoc) {
+        const emailLocal = (resolvedEmail.split('@')[0] || 'user')
+          .toLowerCase()
+          .replace(/[^a-z0-9._]/g, '');
+        let username = emailLocal.slice(0, 28) || `user_${userId.slice(0, 8)}`;
+        const existingU = await db
+          .listDocuments(DATABASE_ID, COL.USERS, [Query.equal('username', username), Query.limit(1)])
+          .catch(() => ({ documents: [] as any[] }));
+        if (existingU.documents[0] && existingU.documents[0].$id !== userId) {
+          username = `${username.slice(0, 20)}.${userId.slice(-4)}`;
+        }
+        const nowIso = new Date().toISOString();
+        profileDoc = await db
+          .createDocument(DATABASE_ID, COL.USERS, userId, {
+            name: String(authUser?.name || username).trim(),
+            username,
+            email: resolvedEmail,
+            ...(resolvedPhone ? { phone: resolvedPhone } : {}),
+            nationality: '',
+            date_of_birth: '',
+            gender: '',
+            referral_code: `VM${username.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)}${Math.random()
+              .toString(36)
+              .slice(2, 5)
+              .toUpperCase()}`,
+            referral_count: 0,
+            role: 'USER',
+            diamond_balance: 0,
+            credit_balance: 0,
+            gold_balance: 0,
+            star_balance: 0,
+            followers_count: 0,
+            following_count: 0,
+            friends_count: 0,
+            posts_count: 0,
+            is_verified: false,
+            has_ever_been_verified: false,
+            is_online: true,
+            last_seen_at: nowIso,
+            join_date: authUser?.$createdAt || nowIso,
+          })
+          .catch(() => null);
+      }
+
       if (profileDoc?.is_deleted === true || String(profileDoc?.status || '').toLowerCase() === 'deleted') {
         await fetch(`${APPWRITE_ENDPOINT}/account/sessions/current`, {
           method: 'DELETE',
@@ -194,8 +249,12 @@ export async function POST(req: NextRequest) {
           { status: 403 }
         );
       }
+
+      if (profileDoc && (!profileDoc.phone || String(profileDoc.phone).trim() === '') && resolvedPhone) {
+        await db.updateDocument(DATABASE_ID, COL.USERS, profileDoc.$id, { phone: resolvedPhone }).catch(() => {});
+      }
     } catch {
-      // profile may not exist yet for incomplete signups; proceed
+      // non-fatal profile heal fallback
     }
 
     const response = NextResponse.json({

@@ -31,6 +31,7 @@ import { useNotifications, PulseCategory } from "@/context/NotificationContext";
 import { useTranslation } from "@/context/LanguageContext";
 import { useNetwork } from "@/context/NetworkContext";
 import { getAdaptivePreview } from "@/lib/adaptive-media";
+import { isUserActivelyVerified } from "@/lib/verification";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -209,7 +210,7 @@ export function SubHeader() {
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="font-black italic uppercase tracking-tighter text-lg">{currentUser?.name}</span>
-                    {currentUser?.isVerified && <CheckCircle2 className="h-3.5 w-3.5 text-primary fill-primary text-white" />}
+                    {isUserActivelyVerified(currentUser) && <CheckCircle2 className="h-3.5 w-3.5 text-primary fill-primary text-white" />}
                   </div>
                 </div>
               </DropdownMenuLabel>

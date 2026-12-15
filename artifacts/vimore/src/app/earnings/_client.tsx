@@ -38,6 +38,7 @@ import { CREDIT_LIMITS } from "@/lib/credit-pricing";
 export default function EarningsPage() {
   const {
     currentUser,
+    refreshCurrentUser,
     triggerHaptic,
     withdrawalHistory,
     recordWithdrawal,
@@ -49,6 +50,7 @@ export default function EarningsPage() {
   const { toast } = useToast();
 
   const [isPortalOpen, setIsPortalOpen] = useState(false);
+  const [serverCreditBalance, setServerCreditBalance] = useState<number | null>(null);
   const [earnings, setEarnings] = useState<{
     totalCredits: number;
     giftsCredits: number;
@@ -67,17 +69,21 @@ export default function EarningsPage() {
 
   useEffect(() => {
     if (!currentUser) return;
-    authFetch("/api/monetization/earnings-summary")
+    void refreshCurrentUser();
+    authFetch("/api/monetization/earnings-summary", { cache: "no-store" })
       .then((response) => safeJson<any>(response, {}))
       .then((summary) => {
         if (summary?.earnings) setEarnings(summary.earnings);
+        if (typeof summary?.serverCreditBalance === "number") {
+          setServerCreditBalance(summary.serverCreditBalance);
+        }
       })
       .catch(() => {});
-  }, [currentUser?.$id]);
+  }, [currentUser?.$id, refreshCurrentUser]);
 
   const creditBalance = useMemo(() => {
-    return Number(currentUser?.creditBalance ?? currentUser?.diamondBalance ?? 0);
-  }, [currentUser]);
+    return serverCreditBalance ?? Number(currentUser?.creditBalance ?? currentUser?.diamondBalance ?? 0);
+  }, [serverCreditBalance, currentUser]);
 
   const balanceUsd = useMemo(() => {
     return Math.round(creditBalance * CREDIT_LIMITS.creditUsdRate * 100) / 100;

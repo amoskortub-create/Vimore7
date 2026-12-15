@@ -159,10 +159,6 @@
     "id": "context/PostContext.tsx -> @/lib/appwrite",
     "files": []
   },
-  "context/PostContext.tsx -> @/lib/auth-fetch": {
-    "id": "context/PostContext.tsx -> @/lib/auth-fetch",
-    "files": []
-  },
   "context/PostContext.tsx -> @/lib/marketplace": {
     "id": "context/PostContext.tsx -> @/lib/marketplace",
     "files": [

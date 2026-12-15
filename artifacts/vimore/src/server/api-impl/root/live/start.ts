@@ -5,6 +5,7 @@ import { BUCKET, COL, getFileUrl } from '@/lib/appwrite';
 import { getAuthenticatedProfile, safeNotify } from '@/lib/server-helpers';
 import { mintMtlRtcToken } from '@/lib/mtl-rtc';
 import { evaluateLiveEligibility, loadLiveSnapshot, resolveLiveAvatar } from '@/lib/live-server';
+import { isUserActivelyVerified } from '@/lib/verification';
 
 export async function POST(req: NextRequest) {
   try {
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
     const hostUsername = String(profile.username || userId);
     const hostName = String(profile.name || hostUsername);
     const hostAvatar = resolveLiveAvatar(profile);
-    const hostVerified = Boolean(profile.is_verified);
+    const hostVerified = isUserActivelyVerified(profile);
 
     const liveDoc = await db.createDocument(DATABASE_ID, COL.LIVES, liveId, {
       room_name: roomName,

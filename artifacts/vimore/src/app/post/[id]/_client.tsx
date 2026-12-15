@@ -23,6 +23,7 @@ import { useTranslation } from "@/context/LanguageContext";
 import { cn } from "@/lib/utils";
 import { GifPickerSheet } from "@/components/shared/gif-picker-sheet";
 import { formatGifCommentText, type VimoreGifItem } from "@/lib/vimore-gifs";
+import { isUserActivelyVerified } from "@/lib/verification";
 
 const QUICK_COMMENT_EMOJIS = ["😂", "🔥", "❤️", "😍", "👏", "👍", "🙏", "🎉", "🇱🇷", "💯"];
 import {
@@ -91,7 +92,7 @@ export default function PostDetailPage({ id }: { id: string }) {
               avatar: authorDoc.avatar_id
                 ? getFileUrl(BUCKET.AVATARS, authorDoc.avatar_id)
                 : avatarFallback(authorDoc.name || "U"),
-              isVerified: authorDoc.is_verified || false,
+              isVerified: isUserActivelyVerified(authorDoc),
             }
           : {
               $id: doc.user_id,

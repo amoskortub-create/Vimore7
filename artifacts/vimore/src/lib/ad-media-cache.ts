@@ -432,3 +432,86 @@ export function clearAdDraft(): void {
   try { sessionStorage.removeItem(ADS_DRAFT_STORAGE_KEY); } catch {}
   try { localStorage.removeItem(ADS_DRAFT_STORAGE_KEY); } catch {}
 }
+
+export async function verifyAdMediaUrlLoads(
+  url: string,
+  mediaType: 'image' | 'video'
+): Promise<void> {
+  const clean = String(url || '').trim();
+  const lower = clean.toLowerCase();
+  if (
+    !clean ||
+    /^(file|content|blob|data|ph|assets-library|filesystem):/i.test(lower) ||
+    (!clean.startsWith('/api/file/') && !/^https?:\/\//i.test(lower))
+  ) {
+    throw new Error('Upload failed, please re-pick from Downloads');
+  }
+
+  if (typeof window === 'undefined') return;
+
+  // Verify the server actually serves the file cleanly (200 OK)
+  const probeUrl = clean.includes('?') ? `${clean}&_verify=1` : `${clean}?_verify=1`;
+  try {
+    const res = await fetch(clean, { method: 'GET', cache: 'no-store' });
+    if (!res.ok) {
+      console.error('Image failed to load', { url: clean, status: res.status });
+      throw new Error('Upload failed, please re-pick from Downloads');
+    }
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('application/json') || ct.includes('text/html')) {
+      console.error('Image failed to load', { url: clean, contentType: ct });
+      throw new Error('Upload failed, please re-pick from Downloads');
+    }
+  } catch (err) {
+    console.error('Image failed to load', { url: clean, err });
+    throw new Error('Upload failed, please re-pick from Downloads');
+  }
+
+  if (mediaType === 'image') {
+    await new Promise<void>((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      const timer = window.setTimeout(() => {
+        console.error('Image failed to load', { url: clean, reason: 'timeout' });
+        reject(new Error('Upload failed, please re-pick from Downloads'));
+      }, 15_000);
+      img.onload = () => {
+        window.clearTimeout(timer);
+        if ((img.naturalWidth || 0) > 0 && (img.naturalHeight || 0) > 0) {
+          resolve();
+        } else {
+          console.error('Image failed to load', { url: clean, reason: 'zero-dimensions' });
+          reject(new Error('Upload failed, please re-pick from Downloads'));
+        }
+      };
+      img.onerror = () => {
+        window.clearTimeout(timer);
+        console.error('Image failed to load', { url: clean, reason: 'img-onerror' });
+        reject(new Error('Upload failed, please re-pick from Downloads'));
+      };
+      img.src = probeUrl;
+    });
+  } else {
+    await new Promise<void>((resolve, reject) => {
+      const vid = document.createElement('video');
+      vid.preload = 'metadata';
+      vid.muted = true;
+      vid.playsInline = true;
+      const timer = window.setTimeout(() => {
+        console.error('Image failed to load', { url: clean, reason: 'video-timeout' });
+        reject(new Error('Upload failed, please re-pick from Downloads'));
+      }, 15_000);
+      vid.onloadedmetadata = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      vid.onerror = () => {
+        window.clearTimeout(timer);
+        console.error('Image failed to load', { url: clean, reason: 'video-onerror' });
+        reject(new Error('Upload failed, please re-pick from Downloads'));
+      };
+      vid.src = clean;
+    });
+  }
+}
+

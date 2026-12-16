@@ -40,6 +40,8 @@ import {
   calculateBundleAndPushDailyCost,
   formatCreditsUsd,
   isAdMediaVideo,
+  isLocalDeviceUri,
+  isValidServerAdMediaUrl,
   type AdDestinationType,
   type FrequencyOption,
   type NetworkAdType,
@@ -57,6 +59,7 @@ import {
   loadCachedAdFile,
   removeCachedAdFile,
   saveAdDraft,
+  verifyAdMediaUrlLoads,
 } from "@/lib/ad-media-cache";
 import {
   handlePlainTextPaste,
@@ -214,6 +217,13 @@ export default function AdvertisePage() {
   const [networkAds, setNetworkAds] = useState<any[]>([]);
   const [isLoadingAds, setIsLoadingAds] = useState(true);
   const [managingId, setManagingId] = useState<string | null>(null);
+  const [brokenAdThumbIds, setBrokenAdThumbIds] = useState<Record<string, boolean>>({});
+  const [reuploadTarget, setReuploadTarget] = useState<{
+    id: string;
+    kind: "network" | "feed";
+    title: string;
+  } | null>(null);
+  const reuploadInputRef = useRef<HTMLInputElement>(null);
 
   const hasAnySelected = isBundleSelected || isPushSelected;
   const dailyRate = calculateBundleAndPushDailyCost(isBundleSelected, isPushSelected);
@@ -283,6 +293,7 @@ export default function AdvertisePage() {
         }>(res, {});
         setNetworkAds(Array.isArray(data.networkAds) ? data.networkAds : []);
         setFeedAds(Array.isArray(data.feedAds) ? data.feedAds : []);
+        setBrokenAdThumbIds({});
         if (typeof data.balance === "number") {
           setVerifiedBalance(data.balance);
         }
@@ -664,23 +675,47 @@ export default function AdvertisePage() {
       setUploadStep("uploading");
       setUploadProgress(12);
 
+      const verifyUploadedUrlFromServer = async (
+        fileId: string,
+        mediaKind: "image" | "video"
+      ): Promise<string> => {
+        const verifyRes = await authFetch("/api/ads/verify-media", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            bucketId: BUCKET.POST_MEDIA,
+            fileId,
+            mediaType: mediaKind,
+          }),
+        });
+        const verifyData = await safeJson<{ imageUrl?: string; error?: string }>(verifyRes, {});
+        if (!verifyRes.ok || !verifyData.imageUrl || isLocalDeviceUri(verifyData.imageUrl)) {
+          throw new Error(verifyData.error || "Upload failed, please re-pick from Downloads");
+        }
+        await verifyAdMediaUrlLoads(verifyData.imageUrl, mediaKind);
+        return verifyData.imageUrl;
+      };
+
       let uploadedImageUrl = "";
       if (isPushSelected && readyPushFile) {
         uploadedImageId = await uploadLargeViaClient(readyPushFile, BUCKET.POST_MEDIA, undefined, {
           onProgress: (pct) => setUploadProgress(Math.min(40, 10 + Math.round(pct * 30))),
           skipImageOptimization: netMediaType === "image" && readyPushFile.size <= 2 * 1024 * 1024,
         });
-        uploadedImageUrl = getFileUrl(BUCKET.POST_MEDIA, uploadedImageId);
+        setUploadStep("verifying");
+        uploadedImageUrl = await verifyUploadedUrlFromServer(uploadedImageId, netMediaType);
       }
 
       let uploadedVideoUrl = "";
       let popupImageUrl = "";
       if (isBundleSelected && readyBundleFile) {
+        setUploadStep("uploading");
         uploadedVideoId = await uploadLargeViaClient(readyBundleFile, BUCKET.POST_MEDIA, undefined, {
           onProgress: (pct) => setUploadProgress(Math.min(70, 40 + Math.round(pct * 30))),
           skipImageOptimization: bundleMediaType === "image" && readyBundleFile.size <= 2 * 1024 * 1024,
         });
-        uploadedVideoUrl = getFileUrl(BUCKET.POST_MEDIA, uploadedVideoId);
+        setUploadStep("verifying");
+        uploadedVideoUrl = await verifyUploadedUrlFromServer(uploadedVideoId, bundleMediaType);
 
         // Extract poster image from uploaded video so bundled Pop-up API ad renders crisply in partner apps
         if (bundleMediaType === "video") {
@@ -689,13 +724,21 @@ export default function AdvertisePage() {
             uploadedPosterId = await uploadLargeViaClient(posterFile, BUCKET.POST_MEDIA, undefined, {
               onProgress: (pct) => setUploadProgress(Math.min(80, 70 + Math.round(pct * 10))),
             });
-            popupImageUrl = getFileUrl(BUCKET.POST_MEDIA, uploadedPosterId);
-          } else if (uploadedImageUrl) {
+            popupImageUrl = await verifyUploadedUrlFromServer(uploadedPosterId, "image");
+          } else if (uploadedImageUrl && netMediaType === "image") {
             popupImageUrl = uploadedImageUrl;
           }
         } else {
           popupImageUrl = uploadedVideoUrl;
         }
+      }
+
+      if (
+        (uploadedVideoUrl && isLocalDeviceUri(uploadedVideoUrl)) ||
+        (popupImageUrl && isLocalDeviceUri(popupImageUrl)) ||
+        (uploadedImageUrl && isLocalDeviceUri(uploadedImageUrl))
+      ) {
+        throw new Error("Upload failed, please re-pick from Downloads");
       }
 
       setUploadProgress(82);
@@ -835,7 +878,9 @@ export default function AdvertisePage() {
         await storage.deleteFile(BUCKET.POST_MEDIA, uploadedPosterId).catch(() => {});
       }
       const rawMsg = String(err?.message || "");
-      if (/notreadableerror|could not be read|permission.*read|pick it again|re-pick/i.test(rawMsg)) {
+      if (/^upload failed/i.test(rawMsg)) {
+        setError(rawMsg);
+      } else if (/notreadableerror|could not be read|permission.*read|pick it again|re-pick/i.test(rawMsg)) {
         setError("Please re-pick image from Downloads");
       } else {
         setError(rawMsg || "Failed to submit ad. Please try again.");
@@ -894,6 +939,94 @@ export default function AdvertisePage() {
       toast({ variant: "destructive", title: err?.message || "Failed to remove ad." });
     } finally {
       setManagingId(null);
+    }
+  };
+
+  const handleStartReupload = (adId: string, kind: "network" | "feed", title: string) => {
+    setReuploadTarget({ id: adId, kind, title });
+    triggerHaptic(10);
+    if (reuploadInputRef.current) {
+      reuploadInputRef.current.value = "";
+      reuploadInputRef.current.click();
+    }
+  };
+
+  const handleReuploadFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    const target = reuploadTarget;
+    if (!file || !target) return;
+
+    setManagingId(target.id);
+    let newFileId: string | null = null;
+    try {
+      const prepared = await cacheAndPrepareAdMedia(
+        file,
+        target.kind === "feed" ? "bundle" : "push",
+        MAX_VIDEO_SECONDS
+      );
+      const { uploadLargeViaClient } = await import("@/lib/upload");
+      newFileId = await uploadLargeViaClient(prepared.file, BUCKET.POST_MEDIA, undefined, {
+        skipImageOptimization:
+          prepared.mediaType === "image" && prepared.file.size <= 2 * 1024 * 1024,
+      });
+      await removeCachedAdFile(prepared.cacheKey).catch(() => {});
+
+      const verifyRes = await authFetch("/api/ads/verify-media", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bucketId: BUCKET.POST_MEDIA,
+          fileId: newFileId,
+          mediaType: prepared.mediaType,
+        }),
+      });
+      const verifyData = await safeJson<{ imageUrl?: string; error?: string }>(verifyRes, {});
+      if (!verifyRes.ok || !verifyData.imageUrl || isLocalDeviceUri(verifyData.imageUrl)) {
+        throw new Error(verifyData.error || "Upload failed, please re-pick from Downloads");
+      }
+
+      await verifyAdMediaUrlLoads(verifyData.imageUrl, prepared.mediaType);
+
+      const manageRes = await authFetch("/api/ads/manage", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          adId: target.id,
+          kind: target.kind,
+          action: "reupload_image",
+          imageUrl: verifyData.imageUrl,
+          imageId: newFileId,
+          mediaType: prepared.mediaType,
+        }),
+      });
+      const manageData = await safeJson<any>(manageRes, {});
+      if (!manageRes.ok) {
+        throw new Error(manageData.error || "Failed to update ad image");
+      }
+
+      setBrokenAdThumbIds((prev) => {
+        const next = { ...prev };
+        delete next[target.id];
+        return next;
+      });
+      await Promise.all([loadMyAds(), refreshCampaigns()]);
+      toast({
+        title: "Image Re-uploaded!",
+        description: `${target.title || "Campaign"} updated across My Ads and Feed.`,
+      });
+    } catch (err: any) {
+      if (newFileId) {
+        await storage.deleteFile(BUCKET.POST_MEDIA, newFileId).catch(() => {});
+      }
+      toast({
+        variant: "destructive",
+        title: "Upload failed",
+        description: err?.message || "Upload failed, please re-pick from Downloads",
+      });
+    } finally {
+      setManagingId(null);
+      setReuploadTarget(null);
     }
   };
 
@@ -1954,6 +2087,13 @@ export default function AdvertisePage() {
         {/* ── MY ADS TAB ── */}
         {activeTab === "campaigns" && (
           <div className="space-y-4">
+            <input
+              ref={reuploadInputRef}
+              type="file"
+              accept="image/*,video/*"
+              className="hidden"
+              onChange={handleReuploadFileChange}
+            />
             <div className="flex items-center justify-between px-1">
               <h2 className="font-black italic uppercase tracking-tighter text-base">
                 My Ads
@@ -1989,6 +2129,12 @@ export default function AdvertisePage() {
                 {networkAds.map((ad) => {
                   const typeMeta = AD_TYPE_META[ad.ad_type as NetworkAdType];
                   const isBusy = managingId === ad.$id;
+                  const serverImageUrl = String(ad.image_url || "").trim();
+                  const isThumbInvalid =
+                    !serverImageUrl ||
+                    isLocalDeviceUri(serverImageUrl) ||
+                    !isValidServerAdMediaUrl(serverImageUrl) ||
+                    Boolean(brokenAdThumbIds[ad.$id]);
                   const appNames = Array.from(
                     new Set([
                       ...Object.keys(ad.views_by_app || {}),
@@ -2001,28 +2147,35 @@ export default function AdvertisePage() {
                       className="bg-white dark:bg-card border border-primary/10 rounded-2xl overflow-hidden shadow-sm"
                     >
                       <div className="flex items-start gap-3 p-4 border-b border-primary/5">
-                        {ad.image_url ? (
-                          isAdMediaVideo(ad.image_url, ad.media_type) ? (
+                        {!isThumbInvalid ? (
+                          isAdMediaVideo(serverImageUrl, ad.media_type) ? (
                             <video
-                              src={ad.image_url}
+                              src={serverImageUrl}
                               muted
                               playsInline
+                              onError={() => {
+                                console.error("Image failed to load", { adId: ad.$id, url: serverImageUrl });
+                                setBrokenAdThumbIds((prev) => ({ ...prev, [ad.$id]: true }));
+                              }}
                               className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10 bg-black"
                             />
                           ) : (
                             <img
-                              src={ad.image_url}
+                              src={serverImageUrl}
                               alt={ad.title}
+                              onError={() => {
+                                console.error("Image failed to load", { adId: ad.$id, url: serverImageUrl });
+                                setBrokenAdThumbIds((prev) => ({ ...prev, [ad.$id]: true }));
+                              }}
                               className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10"
                             />
                           )
                         ) : (
-                          <div className="h-12 w-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                            {ad.ad_type === "popup_api" ? (
-                              <Maximize2 className="h-5 w-5" />
-                            ) : (
-                              <Bell className="h-5 w-5" />
-                            )}
+                          <div className="h-12 w-16 rounded-xl bg-destructive/10 text-destructive border border-destructive/20 flex flex-col items-center justify-center shrink-0 px-1 text-center">
+                            <AlertTriangle className="h-3.5 w-3.5 mb-0.5" />
+                            <span className="text-[7px] font-black uppercase leading-none">
+                              Upload failed
+                            </span>
                           </div>
                         )}
 
@@ -2046,9 +2199,29 @@ export default function AdvertisePage() {
                             {typeMeta?.shortLabel || ad.ad_type} · Apps: {ad.target_apps} ·{" "}
                             {ad.days_left}d left
                           </p>
+                          {isThumbInvalid && (
+                            <p className="text-[10px] font-black text-destructive mt-0.5">
+                              Upload failed — re-pick from Downloads
+                            </p>
+                          )}
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                          <Button
+                            type="button"
+                            variant={isThumbInvalid ? "destructive" : "outline"}
+                            size="sm"
+                            disabled={isBusy}
+                            onClick={() => handleStartReupload(ad.$id, "network", ad.title)}
+                            className="h-8 px-2.5 rounded-xl text-[10px] font-black uppercase gap-1"
+                          >
+                            {isBusy && reuploadTarget?.id === ad.$id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Upload className="h-3 w-3" />
+                            )}
+                            Re-upload Image
+                          </Button>
                           {ad.status !== "Expired" && (
                             <Button
                               type="button"
@@ -2137,15 +2310,53 @@ export default function AdvertisePage() {
                   );
                   const isBusy = managingId === ad.$id;
                   const isExpired = rem === 0 && Date.parse(ad.expires_at) <= Date.now();
+                  const serverMediaUrl = String(ad.media_url || "").trim();
+                  const isFeedMediaInvalid =
+                    !serverMediaUrl ||
+                    isLocalDeviceUri(serverMediaUrl) ||
+                    !isValidServerAdMediaUrl(serverMediaUrl) ||
+                    Boolean(brokenAdThumbIds[ad.$id]);
+                  const isFeedVideo =
+                    String(ad.type || "").toLowerCase() === "video" ||
+                    isAdMediaVideo(serverMediaUrl, ad.type);
+
                   return (
                     <div
                       key={ad.$id}
                       className="bg-white dark:bg-card border border-primary/10 rounded-2xl overflow-hidden shadow-sm"
                     >
-                      <div className="flex items-center gap-3 p-4 border-b border-primary/5">
-                        <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary font-black text-base shrink-0 uppercase">
-                          {ad.title?.[0] || "A"}
-                        </div>
+                      <div className="flex items-start gap-3 p-4 border-b border-primary/5">
+                        {!isFeedMediaInvalid ? (
+                          isFeedVideo ? (
+                            <video
+                              src={serverMediaUrl}
+                              muted
+                              playsInline
+                              onError={() => {
+                                console.error("Image failed to load", { adId: ad.$id, url: serverMediaUrl });
+                                setBrokenAdThumbIds((prev) => ({ ...prev, [ad.$id]: true }));
+                              }}
+                              className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10 bg-black"
+                            />
+                          ) : (
+                            <img
+                              src={serverMediaUrl}
+                              alt={ad.title || "Ad thumbnail"}
+                              onError={() => {
+                                console.error("Image failed to load", { adId: ad.$id, url: serverMediaUrl });
+                                setBrokenAdThumbIds((prev) => ({ ...prev, [ad.$id]: true }));
+                              }}
+                              className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10"
+                            />
+                          )
+                        ) : (
+                          <div className="h-12 w-16 rounded-xl bg-destructive/10 text-destructive border border-destructive/20 flex flex-col items-center justify-center shrink-0 px-1 text-center">
+                            <AlertTriangle className="h-3.5 w-3.5 mb-0.5" />
+                            <span className="text-[7px] font-black uppercase leading-none">
+                              Upload failed
+                            </span>
+                          </div>
+                        )}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
                             <p className="font-black text-sm truncate">{ad.title}</p>
@@ -2168,8 +2379,28 @@ export default function AdvertisePage() {
                               Feed Ad ({formatPlacementLabels(ad.placements ?? ad.placement)})
                             </span>
                           </div>
+                          {isFeedMediaInvalid && (
+                            <p className="text-[10px] font-black text-destructive mt-0.5">
+                              Upload failed — re-pick from Downloads
+                            </p>
+                          )}
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                          <Button
+                            type="button"
+                            variant={isFeedMediaInvalid ? "destructive" : "outline"}
+                            size="sm"
+                            disabled={isBusy}
+                            onClick={() => handleStartReupload(ad.$id, "feed", ad.title)}
+                            className="h-8 px-2.5 rounded-xl text-[10px] font-black uppercase gap-1"
+                          >
+                            {isBusy && reuploadTarget?.id === ad.$id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Upload className="h-3 w-3" />
+                            )}
+                            Re-upload Image
+                          </Button>
                           {!isExpired && (
                             <Button
                               type="button"

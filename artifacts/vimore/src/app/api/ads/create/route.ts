@@ -7,11 +7,14 @@ import {
   formatNetworkAdForDashboard,
   getPublicRequestOrigin,
   invalidateAdsNetworkCache,
+  resolveCanonicalServerMediaUrl,
   type NetworkAdDoc,
 } from '@/lib/ads-network-server';
 import {
   buildNetworkDestinationUrl,
+  isLocalDeviceUri,
   isNetworkAdType,
+  isValidServerAdMediaUrl,
   NETWORK_AD_MAX_DAYS,
   NETWORK_AD_MIN_DAYS,
   REQUIRED_CLOSE_AFTER_SEC,
@@ -52,10 +55,8 @@ const VALID_FREQUENCY = new Set<FrequencyOption>([
 
 function sanitizeImageUrl(raw: unknown): string {
   const val = String(raw || '').trim();
-  if (!val) return '';
-  if (val.startsWith('/api/file/')) return val.slice(0, 2000);
-  if (val.startsWith('https://') || val.startsWith('http://')) return val.slice(0, 2000);
-  return '';
+  if (!val || isLocalDeviceUri(val) || !isValidServerAdMediaUrl(val)) return '';
+  return val.slice(0, 2000);
 }
 
 export async function POST(req: NextRequest) {
@@ -110,9 +111,23 @@ export async function POST(req: NextRequest) {
     }
 
     const mediaType = String(body.mediaType || '').trim().toLowerCase() === 'video' ? 'video' : 'image';
-    let imageUrl = sanitizeImageUrl(body.imageUrl);
-    if (imageUrl && mediaType === 'video' && !/media_type=video/i.test(imageUrl)) {
-      imageUrl += imageUrl.includes('?') ? '&media_type=video' : '?media_type=video';
+    const rawImageUrl = String(body.imageUrl || '').trim();
+    if (rawImageUrl && isLocalDeviceUri(rawImageUrl)) {
+      return NextResponse.json(
+        { error: 'Local device file paths (file://, content://, blob:) cannot be published. Upload media to server first.' },
+        { status: 400 }
+      );
+    }
+    const publicOrigin = getPublicRequestOrigin(req.headers, req.nextUrl.origin);
+    let imageUrl = sanitizeImageUrl(rawImageUrl);
+    if (rawImageUrl && !imageUrl) {
+      return NextResponse.json(
+        { error: 'Invalid ad media URL. Upload media to server first.' },
+        { status: 400 }
+      );
+    }
+    if (imageUrl) {
+      imageUrl = resolveCanonicalServerMediaUrl(imageUrl, publicOrigin, mediaType);
     }
     const imageId = String(body.imageId || '').trim().slice(0, 64);
 

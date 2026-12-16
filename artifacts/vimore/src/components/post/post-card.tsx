@@ -559,7 +559,7 @@ export function PostCard(props: PostCardProps) {
     <>
       <Card
         ref={cardRef}
-        style={!isShared ? { contentVisibility: 'auto', containIntrinsicSize: '520px' } : undefined}
+        style={!isShared && !isCampaign ? { contentVisibility: 'auto', containIntrinsicSize: '520px' } : undefined}
         className={cn(
           "border-none shadow-sm overflow-hidden mb-4 transition-colors relative ring-1 ring-black/5 dark:ring-white/5",
           isShared ? "bg-secondary/20 shadow-none ring-0 border border-primary/10 rounded-2xl" : "bg-white dark:bg-card",
@@ -694,7 +694,7 @@ export function PostCard(props: PostCardProps) {
               {allImages.length > 0 && (
                   <div className={cn("relative mt-2", isShared ? "-mx-1" : "-mx-3 sm:mx-0")}>
                     {allImages.length > 1 && <div className="absolute top-3 right-3 z-20 bg-black/40 backdrop-blur-md px-2 py-1 rounded-xl border border-white/10 text-white text-[10px] font-black">{currentSlide + 1}/{allImages.length}</div>}
-                    <Carousel className="w-full" setApi={(api) => api?.on("select", () => setCurrentSlide(api.selectedScrollSnap()))}><CarouselContent>{allImages.map((img, i) => (<CarouselItem key={i}><div className="relative aspect-[4/5] overflow-hidden rounded-lg cursor-pointer bg-secondary/20" onClick={() => !isSensitiveNode && setSelectedImageUrl(img)}>{Math.abs(i - currentSlide) <= 1 ? <IOSImage src={getAdaptivePreview(img, 'feed', effectiveMediaTier) || img} alt="Post" className={cn("w-full h-full object-cover transition-all", isSensitiveNode && "blur-2xl scale-105")} /> : null}</div></CarouselItem>))}</CarouselContent></Carousel>
+                    <Carousel className="w-full" setApi={(api) => api?.on("select", () => setCurrentSlide(api.selectedScrollSnap()))}><CarouselContent>{allImages.map((img, i) => (<CarouselItem key={i}><div className="relative aspect-[4/5] overflow-hidden rounded-lg cursor-pointer bg-secondary/20" onClick={() => !isSensitiveNode && setSelectedImageUrl(img)}>{Math.abs(i - currentSlide) <= 1 ? <IOSImage src={isCampaign ? img : (getAdaptivePreview(img, 'feed', effectiveMediaTier) || img)} fallback={img} loading={isCampaign ? "eager" : "lazy"} alt={isCampaign && campaignTitle ? campaignTitle : "Post"} className={cn("w-full h-full object-cover transition-all", isSensitiveNode && "blur-2xl scale-105")} /> : null}</div></CarouselItem>))}</CarouselContent></Carousel>
                     {isSensitiveNode && (
                       <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-black/45 backdrop-blur-md p-6 text-center rounded-lg">
                         <EyeOff className="h-8 w-8 text-white/80 mb-2" />

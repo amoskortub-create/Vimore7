@@ -6,6 +6,8 @@ import { DATABASE_ID, getAdminDatabases } from './appwrite-server';
 import {
   computeNetworkAdStatus,
   isAdMediaVideo,
+  isLocalDeviceUri,
+  isValidServerAdMediaUrl,
   matchesTargetApp,
   normalizeAppToken,
   sanitizeDestinationUrl,
@@ -174,6 +176,23 @@ export function normalizeExternalUrl(
     return options?.keepRelative ? val : `${origin.replace(/\/$/, '')}${val}`;
   }
   return val;
+}
+
+export function resolveCanonicalServerMediaUrl(
+  rawUrl: unknown,
+  origin: string,
+  mediaType?: 'image' | 'video'
+): string {
+  const val = String(rawUrl || '').trim();
+  if (!val || isLocalDeviceUri(val) || !isValidServerAdMediaUrl(val)) {
+    return '';
+  }
+  let resolved = normalizeExternalUrl(val, origin, { keepRelative: false });
+  if (!resolved || isLocalDeviceUri(resolved)) return '';
+  if (mediaType === 'video' && !/media_type=video/i.test(resolved)) {
+    resolved += resolved.includes('?') ? '&media_type=video' : '?media_type=video';
+  }
+  return resolved.slice(0, 2000);
 }
 
 export function parseCountMap(jsonRaw: unknown): Record<string, number> {

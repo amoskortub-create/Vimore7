@@ -77,7 +77,7 @@ import * as WebhooksRecording from '@/server/api-impl/root/webhooks/recording';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 86400;
 
-type Handler = Partial<Record<'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'OPTIONS', (...args: any[]) => Promise<Response> | Response>>;
+type Handler = Partial<Record<'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'OPTIONS', (...args: any[]) => Promise<Response> | Response>>;
 
 const ROUTES: Record<string, Handler> = {
   'auth/change-password': AuthChangePassword,
@@ -175,6 +175,9 @@ async function dispatch(req: NextRequest, method: string, ctx: { params: Promise
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   return dispatch(req, 'GET', ctx);
+}
+export async function HEAD(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+  return dispatch(req, 'HEAD', ctx);
 }
 export async function POST(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   return dispatch(req, 'POST', ctx);

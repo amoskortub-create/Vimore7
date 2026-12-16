@@ -7,13 +7,13 @@ import { usePosts } from "@/context/PostContext";
 import { useCall } from "@/context/CallContext";
 import { useLive } from "@/context/LiveContext";
 import { authFetch } from "@/lib/auth-fetch";
-import { PUSH_AD_INTERVAL_MS, isAdMediaVideo, sanitizeDestinationUrl } from "@/lib/ads-network-shared";
+import { PUSH_AD_INTERVAL_MS, isAdMediaVideo, isLocalDeviceUri, sanitizeDestinationUrl } from "@/lib/ads-network-shared";
 import { toProxyUrl } from "@/lib/appwrite";
 import { safeJson } from "@/lib/utils";
 
 function normalizePushImageUrl(rawUrl?: string): string {
   const val = String(rawUrl || "").trim();
-  if (!val) return "";
+  if (!val || isLocalDeviceUri(val)) return "";
   const apiFileMatch = val.match(/\/api\/file\/([^/]+)\/([^/?#]+)(\?[^#]*)?/i);
   if (apiFileMatch) {
     return `/api/file/${apiFileMatch[1]}/${apiFileMatch[2]}${apiFileMatch[3] || ""}`;
@@ -380,14 +380,20 @@ export function ViMorePushAdBanner() {
               muted
               loop
               playsInline
-              onError={() => setImgError(true)}
+              onError={() => {
+                console.error("Image failed to load", { adId: ad.ad_id, url: ad.image_url });
+                setImgError(true);
+              }}
               className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10 bg-black"
             />
           ) : (
             <img
               src={ad.image_url}
               alt={ad.title}
-              onError={() => setImgError(true)}
+              onError={() => {
+                console.error("Image failed to load", { adId: ad.ad_id, url: ad.image_url });
+                setImgError(true);
+              }}
               className="h-12 w-12 rounded-xl object-cover shrink-0 border border-primary/10 bg-secondary/30"
             />
           )

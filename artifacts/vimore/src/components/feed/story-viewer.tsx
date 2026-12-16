@@ -346,11 +346,16 @@ export function StoryViewer() {
                       </button>
                     </>
                   ) : currentStoryCampaign.media_url ? (
-                    <Image 
-                      src={getAdaptivePreview(currentStoryCampaign.media_url, 'story', tier) || currentStoryCampaign.media_url}
+                    <img 
+                      src={currentStoryCampaign.media_url}
                       alt={currentStoryCampaign.title || "Sponsored"}
-                      fill
-                      className="object-cover"
+                      onError={() => {
+                        console.error('Image failed to load', {
+                          campaignId: currentStoryCampaign.$id,
+                          url: currentStoryCampaign.media_url,
+                        });
+                      }}
+                      className="w-full h-full object-cover"
                     />
                   ) : (
                     <div className="w-full h-full bg-gradient-to-br from-primary/30 to-accent/20" />

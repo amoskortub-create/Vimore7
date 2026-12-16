@@ -722,7 +722,9 @@ const ReelItem = memo(function ReelItem({
   };
 
   const fmt = (n: number) => (n >= 1000000 ? `${(n / 1000000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : n.toString());
-  const posterUrl = getAdaptivePreview(reel.image, 'fullscreen', netTier) || reel.image || undefined;
+  const posterUrl = reel.isCampaign
+    ? (reel.image || undefined)
+    : (getAdaptivePreview(reel.image, 'fullscreen', netTier) || reel.image || undefined);
 
   if (reel.isLiveCard && reel.live) {
     return (
@@ -749,6 +751,9 @@ const ReelItem = memo(function ReelItem({
         <img
           src={posterUrl}
           alt=""
+          onError={() => {
+            console.error("Image failed to load", { reelId: reel.$id, url: posterUrl });
+          }}
           className="absolute inset-0 w-full h-full object-cover pointer-events-none"
           style={{ filter: videoFilter, transform: videoMirror ? 'scaleX(-1)' : undefined }}
         />

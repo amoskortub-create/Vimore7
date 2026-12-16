@@ -286,3 +286,25 @@ export function isAdMediaVideo(
   if (!raw) return false;
   return /(?:[?&]media_type=video\b|\.(?:mp4|mov|webm|m4v)(?:$|[?#]))/i.test(raw);
 }
+
+export function isLocalDeviceUri(raw: unknown): boolean {
+  const val = String(raw || '').trim().toLowerCase();
+  if (!val) return false;
+  return /^(file|content|blob|data|ph|assets-library|filesystem):/i.test(val);
+}
+
+export function isValidServerAdMediaUrl(raw: unknown): boolean {
+  const val = String(raw || '').trim();
+  if (!val || isLocalDeviceUri(val)) return false;
+  if (/[\u0000-\u001F\u007F]/.test(val)) return false;
+  if (val.startsWith('/api/file/')) {
+    return val.length <= 2000;
+  }
+  try {
+    const parsed = new URL(val);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && Boolean(parsed.host);
+  } catch {
+    return false;
+  }
+}
+

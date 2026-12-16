@@ -13,6 +13,25 @@ import {
 
 const ALLOWED_BUCKETS = new Set<string>(Object.values(BUCKET));
 
+function applyPublicFileCors(headers: Headers, isPrivateReceiptBucket: boolean) {
+  if (isPrivateReceiptBucket) return;
+  headers.set('Access-Control-Allow-Origin', '*');
+  headers.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  headers.set('Access-Control-Allow-Headers', 'Range, Content-Type, Accept');
+  headers.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+  headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+}
+
+function jsonWithCors(
+  body: Record<string, unknown>,
+  status: number,
+  isPrivateReceiptBucket = false
+) {
+  const res = NextResponse.json(body, { status });
+  applyPublicFileCors(res.headers, isPrivateReceiptBucket);
+  return res;
+}
+
 async function handleFileRequest(
   req: NextRequest,
   ctx: { params: Promise<{ bucket: string; fileId: string }> },
@@ -21,11 +40,11 @@ async function handleFileRequest(
   const { bucket, fileId } = await ctx.params;
 
   if (!ALLOWED_BUCKETS.has(bucket)) {
-    return NextResponse.json({ error: 'Bucket not found' }, { status: 404 });
+    return jsonWithCors({ error: 'Bucket not found' }, 404, false);
   }
 
   if (!isValidFileId(fileId)) {
-    return NextResponse.json({ error: 'Invalid file ID' }, { status: 400 });
+    return jsonWithCors({ error: 'Invalid file ID' }, 400, bucket === BUCKET.PAYMENT_SCREENSHOTS);
   }
 
   const isPrivateReceiptBucket = bucket === BUCKET.PAYMENT_SCREENSHOTS;
@@ -66,7 +85,7 @@ async function handleFileRequest(
 
   const apiKey = process.env.APPWRITE_API_KEY || '';
   if (!apiKey) {
-    return NextResponse.json({ error: 'Storage proxy not configured' }, { status: 500 });
+    return jsonWithCors({ error: 'Storage proxy not configured' }, 500, isPrivateReceiptBucket);
   }
 
   const sp = new URLSearchParams(req.nextUrl.searchParams.toString());
@@ -77,9 +96,10 @@ async function handleFileRequest(
   const endpointKind = hasPreview ? 'preview' : 'view';
   const qs = sp.toString();
 
-  const upstreamUrl = `${APPWRITE_ENDPOINT}/storage/buckets/${encodeURIComponent(
+  const baseFilePath = `${APPWRITE_ENDPOINT}/storage/buckets/${encodeURIComponent(
     bucket
-  )}/files/${encodeURIComponent(fileId)}/${endpointKind}${qs ? `?${qs}` : ''}`;
+  )}/files/${encodeURIComponent(fileId)}`;
+  const upstreamUrl = `${baseFilePath}/${endpointKind}${qs ? `?${qs}` : ''}`;
 
   try {
     const upstreamHeaders: Record<string, string> = {
@@ -92,16 +112,31 @@ async function handleFileRequest(
     const ifRange = req.headers.get('if-range');
     if (ifRange) upstreamHeaders['If-Range'] = ifRange;
 
-    const upstream = await fetch(upstreamUrl, {
+    let upstream = await fetch(upstreamUrl, {
       method: isHead ? 'HEAD' : 'GET',
       headers: upstreamHeaders,
       cache: isPrivateReceiptBucket || range || !hasPreview ? 'no-store' : 'force-cache',
     });
 
+    // If Appwrite /preview fails or returns empty body, fall back to full /view automatically
+    const previewContentLength = upstream.headers.get('content-length');
+    if (
+      hasPreview &&
+      ((!upstream.ok && upstream.status !== 206 && upstream.status !== 416) ||
+        (!isHead && previewContentLength === '0'))
+    ) {
+      upstream = await fetch(`${baseFilePath}/view`, {
+        method: isHead ? 'HEAD' : 'GET',
+        headers: upstreamHeaders,
+        cache: 'no-store',
+      });
+    }
+
     if (!upstream.ok && upstream.status !== 206 && upstream.status !== 416) {
-      return NextResponse.json(
+      return jsonWithCors(
         { error: 'File unavailable' },
-        { status: upstream.status }
+        upstream.status,
+        isPrivateReceiptBucket
       );
     }
 
@@ -122,6 +157,7 @@ async function handleFileRequest(
     if (etag) headers.set('ETag', etag);
     const lastModified = upstream.headers.get('last-modified');
     if (lastModified) headers.set('Last-Modified', lastModified);
+    applyPublicFileCors(headers, isPrivateReceiptBucket);
 
     if (upstream.status === 416) {
       return new NextResponse(null, { status: 416, headers });
@@ -132,9 +168,10 @@ async function handleFileRequest(
       headers,
     });
   } catch (err: any) {
-    return NextResponse.json(
+    return jsonWithCors(
       { error: err?.message || 'File proxy error' },
-      { status: 502 }
+      502,
+      isPrivateReceiptBucket
     );
   }
 }
@@ -151,4 +188,15 @@ export async function HEAD(
   ctx: { params: Promise<{ bucket: string; fileId: string }> }
 ) {
   return handleFileRequest(req, ctx, true);
+}
+
+export async function OPTIONS(
+  _req: NextRequest,
+  ctx: { params: Promise<{ bucket: string; fileId: string }> }
+) {
+  const { bucket } = await ctx.params;
+  const headers = new Headers();
+  applyPublicFileCors(headers, bucket === BUCKET.PAYMENT_SCREENSHOTS);
+  headers.set('Access-Control-Max-Age', '86400');
+  return new NextResponse(null, { status: 204, headers });
 }

@@ -13,10 +13,14 @@ import {
 import { AD_PLACEMENTS, serializePlacements } from '@/lib/ad-placement';
 import {
   ensureAdsNetworkSchema,
+  getPublicRequestOrigin,
   invalidateAdsNetworkCache,
+  resolveCanonicalServerMediaUrl,
 } from '@/lib/ads-network-server';
 import {
   REQUIRED_CLOSE_AFTER_SEC,
+  isLocalDeviceUri,
+  isValidServerAdMediaUrl,
   sanitizeDestinationUrl,
   serializeTargetApps,
   type FrequencyOption,
@@ -65,19 +69,39 @@ export async function POST(req: NextRequest) {
     const days = Number.isFinite(daysRaw) ? Math.min(90, Math.max(1, daysRaw)) : 5;
     const mediaType: 'image' | 'video' =
       String(body.mediaType || '').trim().toLowerCase() === 'image' ? 'image' : 'video';
-    const mediaUrl = sanitizeSafeExternalUrl(body.mediaUrl);
+    const rawMediaUrl = String(body.mediaUrl || '').trim();
+    const rawPopupInput = String(body.popupImageUrl || '').trim();
+
+    if (isLocalDeviceUri(rawMediaUrl) || isLocalDeviceUri(rawPopupInput)) {
+      return NextResponse.json(
+        { error: 'Local device file paths (file://, content://, blob:) cannot be published. Upload media to server first.' },
+        { status: 400 }
+      );
+    }
+
+    const publicOrigin = getPublicRequestOrigin(req.headers, req.nextUrl.origin);
+    const mediaUrl = resolveCanonicalServerMediaUrl(
+      sanitizeSafeExternalUrl(rawMediaUrl),
+      publicOrigin,
+      mediaType
+    );
     const mediaId = String(body.mediaId || '').trim();
 
-    const rawPopupUrl = sanitizeSafeExternalUrl(body.popupImageUrl);
-    const popupImageUrl = rawPopupUrl || (mediaType === 'image' ? mediaUrl : '');
+    const resolvedPopup = rawPopupInput
+      ? resolveCanonicalServerMediaUrl(sanitizeSafeExternalUrl(rawPopupInput), publicOrigin, 'image')
+      : '';
+    const popupImageUrl = resolvedPopup || (mediaType === 'image' ? mediaUrl : '');
     const popupImageId = String(
       body.popupImageId || (mediaType === 'image' ? mediaId : '')
     )
       .trim()
       .slice(0, 64);
 
-    if (!businessName || !details || !mediaUrl) {
-      return NextResponse.json({ error: 'Missing required campaign fields' }, { status: 400 });
+    if (!businessName || !details || !mediaUrl || !isValidServerAdMediaUrl(mediaUrl)) {
+      return NextResponse.json(
+        { error: 'Upload failed, please re-pick from Downloads.' },
+        { status: 400 }
+      );
     }
     if (mediaId && !isValidFileId(mediaId)) {
       return NextResponse.json({ error: 'Invalid mediaId' }, { status: 400 });

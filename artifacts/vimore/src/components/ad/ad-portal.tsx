@@ -4,7 +4,6 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAdPortal } from '@/context/AdPortalContext';
 import { usePosts } from '@/context/PostContext';
 import { useNetwork } from '@/context/NetworkContext';
-import { getAdaptivePreview } from '@/lib/adaptive-media';
 import {
   isCampaignActiveAndValid,
   isCampaignVideo,
@@ -14,7 +13,6 @@ import {
 import { Zap, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { sanitizeSafeHref } from '@/lib/utils';
-import Image from 'next/image';
 
 export function AdPortal() {
   const {
@@ -165,11 +163,16 @@ export function AdPortal() {
                 />
               ) : selectedCampaign.media_url ? (
                 <div className="relative w-full h-full">
-                  <Image
-                    src={getAdaptivePreview(selectedCampaign.media_url, 'story', tier) || selectedCampaign.media_url}
+                  <img
+                    src={selectedCampaign.media_url}
                     alt={selectedCampaign.title || 'Sponsored'}
-                    fill
-                    className="object-contain"
+                    onError={() => {
+                      console.error('Image failed to load', {
+                        campaignId: selectedCampaign.$id,
+                        url: selectedCampaign.media_url,
+                      });
+                    }}
+                    className="w-full h-full object-contain"
                   />
                 </div>
               ) : (

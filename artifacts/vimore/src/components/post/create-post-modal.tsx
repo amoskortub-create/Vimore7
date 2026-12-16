@@ -148,7 +148,12 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
   const { addPost, currentUser, connections, settings, isFollowing, triggerHaptic, uploadMedia } = usePosts();
   const { openGoLiveFlow } = useLive();
   const { setUploadProgress } = useFeedSignal();
-  const { startUpload: startReelUpload } = useReelUpload();
+  const {
+    startUpload: startReelUpload,
+    preuploadVideo,
+    cancelPreupload,
+    preuploadState,
+  } = useReelUpload();
   const [isOpen, setIsOpen] = useState(false);
   const [content, setContent] = useState("");
   const [activeSharedPost, setActiveSharedPost] = useState<any>(sharedPost || null);
@@ -234,6 +239,12 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
       onOpen?.();
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      cancelPreupload();
+    };
+  }, [cancelPreupload]);
 
 
   const handleSuggestCaptions = async () => {
@@ -443,60 +454,52 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
     triggerHaptic(10);
 
     try {
-      const { duration: dur } = await readVideoMetadata(file);
-      if (Number.isFinite(dur) && dur > MAX_VIDEO_DURATION_SEC) {
-        triggerHaptic(25);
-        toast({ variant: 'destructive', title: "Video Too Long", description: "Reel videos must be 2 hours (120 minutes) or shorter." });
-        e.target.value = '';
-        return;
-      }
-
-      // Buffer files up to 120 MB into memory immediately while the OS file-picker
-      // grant is active so Android/WebView cannot revoke the File handle after closing
-      // the modal or before background chunked upload / Retry runs.
-      const MEMORY_BUFFER_LIMIT = 120 * 1024 * 1024;
-      let stableFile: File = file;
-      if (file.size > 0 && file.size <= MEMORY_BUFFER_LIMIT) {
-        try {
-          const buf = await file.arrayBuffer();
-          stableFile = new File([buf], file.name || `reel_${Date.now()}.mp4`, {
-            type: file.type || 'video/mp4',
-            lastModified: file.lastModified || Date.now(),
-          });
-        } catch {
-          try {
-            const buf = await new Promise<ArrayBuffer>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => reader.result instanceof ArrayBuffer ? resolve(reader.result) : reject(new Error('Read failed'));
-              reader.onerror = () => reject(reader.error || new Error('Read failed'));
-              reader.readAsArrayBuffer(file);
-            });
-            stableFile = new File([buf], file.name || `reel_${Date.now()}.mp4`, {
-              type: file.type || 'video/mp4',
-              lastModified: file.lastModified || Date.now(),
-            });
-          } catch {
-            stableFile = file;
-          }
-        }
+      // Fast 64-byte readability probe (< 2ms) so preview and upload start immediately
+      // without blocking the UI thread copying up to 120 MB into RAM.
+      if (file.size > 0) {
+        await file.slice(0, Math.min(64, file.size)).arrayBuffer();
       }
 
       if (stagedReelUrl) {
         try { URL.revokeObjectURL(stagedReelUrl); } catch {}
       }
-      const objUrl = URL.createObjectURL(stableFile);
+      const objUrl = URL.createObjectURL(file);
       setMediaType(null);
       setStagedFiles([]);
       setSelectedMedia([]);
-      setStagedReelFile(stableFile);
+      setStagedReelFile(file);
       setStagedReelUrl(objUrl);
-      setStagedReelDuration(Number.isFinite(dur) ? dur : 0);
+      setStagedReelDuration(0);
 
-      // Clear input value only if we safely buffered the file in memory;
-      // for >120 MB files, keep the native input value intact until reset/re-pick.
-      if (stableFile !== file) {
-        e.target.value = '';
+      // Start uploading immediately in the background while user types caption
+      if (file.size <= COMPRESS_THRESHOLD_BYTES) {
+        preuploadVideo(file);
+      } else {
+        cancelPreupload();
       }
+
+      // Check video duration non-blocking so the UI is instant
+      void readVideoMetadata(file).then(({ duration: dur }) => {
+        if (Number.isFinite(dur) && dur > MAX_VIDEO_DURATION_SEC) {
+          cancelPreupload();
+          triggerHaptic(25);
+          toast({ variant: 'destructive', title: "Video Too Long", description: "Reel videos must be 2 hours (120 minutes) or shorter." });
+          setStagedReelFile((curr) => {
+            if (curr === file) {
+              try { URL.revokeObjectURL(objUrl); } catch {}
+              setStagedReelUrl(null);
+              setStagedReelDuration(0);
+              if (reelVideoInputRef.current) reelVideoInputRef.current.value = '';
+              return null;
+            }
+            return curr;
+          });
+          return;
+        }
+        if (Number.isFinite(dur) && dur > 0) {
+          setStagedReelDuration(dur);
+        }
+      });
     } catch {
       toast({
         variant: 'destructive',
@@ -1057,6 +1060,7 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
                 </div>
                 <button
                   onClick={() => {
+                    cancelPreupload();
                     setStagedReelFile(null);
                     if (stagedReelUrl) URL.revokeObjectURL(stagedReelUrl);
                     setStagedReelUrl(null);
@@ -1071,7 +1075,11 @@ export function CreatePostModal({ children, sharedPost, initialContent, onOpen }
               <p className="text-[10px] text-muted-foreground font-bold mt-2 px-1">
                 {stagedReelFile && stagedReelFile.size > COMPRESS_THRESHOLD_BYTES
                   ? "Over 400 MB — will compress automatically before uploading as a Reel."
-                  : "Add a caption above, then tap Post to publish your Reel."}
+                  : preuploadState?.done
+                    ? "Video uploaded and ready — tap Post to publish instantly."
+                    : preuploadState
+                      ? `Uploading in background (${preuploadState.progress}%) — add a caption and tap Post.`
+                      : "Add a caption above, then tap Post to publish your Reel."}
               </p>
             </div>
           )}

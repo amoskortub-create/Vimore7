@@ -1,6 +1,6 @@
 'use client';
 
-import { account } from './appwrite';
+import { account, client } from './appwrite';
 import { getSessionFromStorage } from './auth-fetch';
 
 const ENDPOINT = (
@@ -9,13 +9,13 @@ const ENDPOINT = (
 
 const PROJECT_ID = process.env.NEXT_PUBLIC_APPWRITE_PROJECT_ID || 'vimore123';
 
-// Standard chunk size (images / audio): 7 MB
-export const UPLOAD_CHUNK_SIZE = 7 * 1024 * 1024;
-// Video chunk size: 20 MB to minimize round-trips on long videos (Appwrite max file size 500 MB)
-export const VIDEO_UPLOAD_CHUNK_SIZE = 20 * 1024 * 1024;
-export const MAX_UPLOAD_CHUNK_SIZE = VIDEO_UPLOAD_CHUNK_SIZE;
-// Self-hosted Coolify server proxy supports full 20 MB video chunks (auto-steps down if an upstream proxy returns 413)
-export const SERVER_PROXY_CHUNK_SIZE = VIDEO_UPLOAD_CHUNK_SIZE;
+// Standard chunk size (images / audio): 5 MB (Appwrite native chunk unit)
+export const UPLOAD_CHUNK_SIZE = 5 * 1024 * 1024;
+// Direct-to-Appwrite video chunk size: 8 MB (fast round-trips + granular progress & fast retry recovery)
+export const VIDEO_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024;
+export const MAX_UPLOAD_CHUNK_SIZE = 10 * 1024 * 1024;
+// Server proxy chunk size: 5 MB (Appwrite native minimum chunk size; streams straight through without 413s or multi-MB stalls)
+export const SERVER_PROXY_CHUNK_SIZE = 5 * 1024 * 1024;
 
 const STALL_TIMEOUT_MS = 180_000; // Abort only if 0 bytes move for 3 minutes during active upload
 const RESPONSE_WAIT_TIMEOUT_MS = 600_000; // Wait up to 10 minutes for server/Appwrite after 100% bytes sent
@@ -42,6 +42,7 @@ function stepDownChunkBytes(currentBytes: number): number {
 let cachedJwt = '';
 let jwtExpiresAt = 0;
 let cachedSessionToken = '';
+let pendingJwtPromise: Promise<{ mode: 'jwt'; token: string } | { mode: 'server' }> | null = null;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -58,21 +59,45 @@ async function tryGetDirectAuth(forceRefresh = false): Promise<{ mode: 'jwt'; to
   if (forceRefresh || (cachedSessionToken && session && cachedSessionToken !== session)) {
     cachedJwt = '';
     jwtExpiresAt = 0;
+    pendingJwtPromise = null;
   }
 
   if (!forceRefresh && cachedJwt && (!cachedSessionToken || cachedSessionToken === session) && Date.now() < jwtExpiresAt - 90_000) {
     return { mode: 'jwt', token: cachedJwt };
   }
 
-  try {
-    const { jwt } = await withTimeout(account.createJWT(), 12_000);
-    cachedJwt = jwt;
-    cachedSessionToken = session;
-    jwtExpiresAt = Date.now() + 14 * 60 * 1000;
-    return { mode: 'jwt', token: jwt };
-  } catch {
-    return { mode: 'server' };
+  if (pendingJwtPromise && !forceRefresh) {
+    return pendingJwtPromise;
   }
+
+  pendingJwtPromise = (async () => {
+    try {
+      if (session && cachedSessionToken !== session) {
+        try {
+          client.setSession(session);
+        } catch {
+          // ignore if SDK already synced
+        }
+      }
+      const { jwt } = await withTimeout(account.createJWT(), 4_000);
+      cachedJwt = jwt;
+      cachedSessionToken = session;
+      jwtExpiresAt = Date.now() + 14 * 60 * 1000;
+      return { mode: 'jwt' as const, token: jwt };
+    } catch {
+      return { mode: 'server' as const };
+    } finally {
+      pendingJwtPromise = null;
+    }
+  })();
+
+  return pendingJwtPromise;
+}
+
+/** Pre-warm direct Appwrite JWT in background so uploads start immediately with 0 auth delay. */
+export function warmDirectUploadAuth(): void {
+  if (typeof window === 'undefined') return;
+  void tryGetDirectAuth(false);
 }
 
 async function readBlobWithFileReader(blob: Blob): Promise<ArrayBuffer> {
@@ -93,6 +118,18 @@ async function readBlobWithFileReader(blob: Blob): Promise<ArrayBuffer> {
 async function safeFilePart(chunk: Blob, file: File): Promise<File> {
   const name = file.name && file.name.trim() ? file.name : 'upload.bin';
   const type = file.type && file.type.trim() ? file.type : 'application/octet-stream';
+
+  // Fast zero-copy path: verify 1 byte is readable from the underlying file/blob
+  // so we never allocate an extra 5-20 MB ArrayBuffer per chunk in JS heap.
+  if (chunk.size > 0) {
+    try {
+      await chunk.slice(0, 1).arrayBuffer();
+      return new File([chunk], name, { type });
+    } catch {
+      // Fall through to full read fallback for restrictive WebView handles
+    }
+  }
+
   try {
     const buffer = await chunk.arrayBuffer();
     return new File([buffer], name, { type });
@@ -339,7 +376,12 @@ export async function chunkedUploadToAppwrite(
   // Prefer direct Appwrite JWT upload so chunks go straight from device to Appwrite
   let auth: { mode: 'jwt'; token: string } | { mode: 'server' } = await tryGetDirectAuth();
 
-  if (totalSize <= requestedMaxChunk && initialOffset === 0) {
+  const singleChunkCeiling =
+    auth.mode === 'jwt'
+      ? requestedMaxChunk
+      : Math.min(requestedMaxChunk, SERVER_PROXY_CHUNK_SIZE);
+
+  if (totalSize <= singleChunkCeiling && initialOffset === 0) {
     return uploadSingleChunk({
       bucketId,
       fileId,

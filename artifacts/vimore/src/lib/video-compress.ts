@@ -47,10 +47,14 @@ export async function readVideoMetadata(
       clearTimeout(timer);
       video.onloadedmetadata = null;
       video.onerror = null;
+      try {
+        video.removeAttribute('src');
+        video.load();
+      } catch {}
       try { URL.revokeObjectURL(url); } catch {}
       resolve(res);
     };
-    const timer = setTimeout(() => finish({ duration: 0, width: 0, height: 0 }), 8000);
+    const timer = setTimeout(() => finish({ duration: 0, width: 0, height: 0 }), 3500);
     video.onloadedmetadata = () => {
       finish({
         duration: Number.isFinite(video.duration) ? video.duration : 0,

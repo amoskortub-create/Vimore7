@@ -59,13 +59,11 @@ export async function POST(req: NextRequest) {
       views_count: 0,
     });
 
-    try {
-      await db.updateDocument(DATABASE_ID, COL.USERS, session.authUser.$id, {
+    void db
+      .updateDocument(DATABASE_ID, COL.USERS, session.authUser.$id, {
         posts_count: Number(session.profileDoc.posts_count || 0) + 1,
-      });
-    } catch {
-      // non-fatal
-    }
+      })
+      .catch(() => {});
 
     return NextResponse.json({ ok: true, postId: postDoc.$id, post: postDoc });
   } catch (err: any) {

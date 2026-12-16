@@ -60,26 +60,34 @@ export function ReelFinalize({
       if (!videoRef.current || !coverCanvasRef.current) return resolve(null);
       const video = videoRef.current;
       const canvas = coverCanvasRef.current;
-      video.currentTime = coverTime;
-      const onSeeked = () => {
-        video.removeEventListener('seeked', onSeeked);
+      let settled = false;
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const capture = () => {
+        if (settled) return;
+        settled = true;
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+        video.removeEventListener('seeked', capture);
         canvas.width = video.videoWidth || 720;
         canvas.height = video.videoHeight || 1280;
         const ctx = canvas.getContext('2d');
         if (!ctx) return resolve(null);
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob(b => resolve(b), 'image/jpeg', 0.8);
-      };
-      video.addEventListener('seeked', onSeeked);
-      /* If video is already at this time, seeked won't fire — resolve immediately */
-      setTimeout(() => {
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return resolve(null);
         try {
-          ctx.drawImage(video, 0, 0, canvas.width || 720, canvas.height || 1280);
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
           canvas.toBlob(b => resolve(b), 'image/jpeg', 0.8);
-        } catch { resolve(null); }
-      }, 600);
+        } catch {
+          resolve(null);
+        }
+      };
+
+      if (video.readyState >= 2 && Math.abs((video.currentTime || 0) - coverTime) < 0.05) {
+        capture();
+        return;
+      }
+
+      video.addEventListener('seeked', capture, { once: true });
+      video.currentTime = coverTime;
+      fallbackTimer = setTimeout(capture, 350);
     });
   }, [coverTime]);
 

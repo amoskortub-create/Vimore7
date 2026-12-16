@@ -21,20 +21,20 @@
       "static/chunks/main-app.js",
       "static/chunks/app/page.js"
     ],
-    "/reels/layout": [
+    "/api/[...path]/route": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/reels/layout.js"
+      "static/chunks/app/api/[...path]/route.js"
     ],
-    "/reels/loading": [
+    "/api/ads/push-state/route": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/reels/loading.js"
+      "static/chunks/app/api/ads/push-state/route.js"
     ],
-    "/reels/page": [
+    "/api/ads/next/route": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/reels/page.js"
+      "static/chunks/app/api/ads/next/route.js"
     ]
   }
 }

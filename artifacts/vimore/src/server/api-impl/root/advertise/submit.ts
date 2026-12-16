@@ -22,6 +22,7 @@ import {
   type FrequencyOption,
   type WhenToShowOption,
 } from '@/lib/ads-network-shared';
+import { sanitizeAdUrlInput, stripAdsFormatting } from '@/lib/ad-text-sanitize';
 
 const COST_PER_DAY = CREDIT_PRICES.adsBundlePerDay;
 
@@ -49,10 +50,16 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const businessName = String(body.businessName || '').trim().slice(0, 120);
-    const details = String(body.details || '').trim().slice(0, 1500);
-    const actionUrl = sanitizeSafeExternalUrl(body.actionUrl, true);
-    const actionLabel = String(body.actionLabel || 'Learn More').trim().slice(0, 60) || 'Learn More';
+    const businessName = stripAdsFormatting(String(body.businessName || ''), { trim: true, maxLength: 120 });
+    const details = stripAdsFormatting(String(body.details || ''), { trim: true, maxLength: 1500 });
+    const contactType = String(body.contactType || 'url').trim().slice(0, 32);
+    const cleanedActionRaw = contactType === 'url'
+      ? sanitizeAdUrlInput(String(body.actionUrl || ''))
+      : stripAdsFormatting(String(body.actionUrl || ''), { trim: true, maxLength: 512 });
+    const actionUrl = sanitizeSafeExternalUrl(cleanedActionRaw, true);
+    const actionLabel =
+      stripAdsFormatting(String(body.actionLabel || 'Learn More'), { trim: true, maxLength: 60 }) ||
+      'Learn More';
     const placement = serializePlacements(body.placements ?? body.placement ?? AD_PLACEMENTS);
     const daysRaw = Math.floor(Number(body.days || 5));
     const days = Number.isFinite(daysRaw) ? Math.min(90, Math.max(1, daysRaw)) : 5;
@@ -60,7 +67,6 @@ export async function POST(req: NextRequest) {
       String(body.mediaType || '').trim().toLowerCase() === 'image' ? 'image' : 'video';
     const mediaUrl = sanitizeSafeExternalUrl(body.mediaUrl);
     const mediaId = String(body.mediaId || '').trim();
-    const contactType = String(body.contactType || 'url').trim().slice(0, 32);
 
     const rawPopupUrl = sanitizeSafeExternalUrl(body.popupImageUrl);
     const popupImageUrl = rawPopupUrl || (mediaType === 'image' ? mediaUrl : '');
@@ -148,10 +154,10 @@ export async function POST(req: NextRequest) {
         );
         const whenRaw = String(body.whenToShow || 'on_app_open').trim() as WhenToShowOption;
         const whenToShow: WhenToShowOption = VALID_WHEN_TO_SHOW.has(whenRaw) ? whenRaw : 'on_app_open';
-        const whenToShowValue = String(body.whenToShowValue || '').trim().slice(0, 64);
+        const whenToShowValue = stripAdsFormatting(String(body.whenToShowValue || ''), { trim: true, maxLength: 64 });
         const freqRaw = String(body.frequency || 'once_per_day').trim() as FrequencyOption;
         const frequency: FrequencyOption = VALID_FREQUENCY.has(freqRaw) ? freqRaw : 'once_per_day';
-        const frequencyValue = String(body.frequencyValue || '').trim().slice(0, 64);
+        const frequencyValue = stripAdsFormatting(String(body.frequencyValue || ''), { trim: true, maxLength: 64 });
         const parsedShowAfter = Math.floor(Number(body.showAfterSec ?? 0));
         const showAfterSec = Number.isFinite(parsedShowAfter)
           ? Math.max(0, Math.min(3600, parsedShowAfter))

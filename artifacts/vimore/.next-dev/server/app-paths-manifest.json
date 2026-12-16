@@ -1,6 +1,5 @@
 {
+  "/api/ads/create/route": "app/api/ads/create/route.js",
   "/api/[...path]/route": "app/api/[...path]/route.js",
-  "/page": "app/page.js",
-  "/profile/page": "app/profile/page.js",
-  "/reels/page": "app/reels/page.js"
+  "/advertise/page": "app/advertise/page.js"
 }

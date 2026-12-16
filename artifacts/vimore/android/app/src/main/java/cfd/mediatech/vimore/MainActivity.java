@@ -3,8 +3,11 @@ package cfd.mediatech.vimore;
 import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -12,11 +15,15 @@ import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Build;
+import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.EditText;
@@ -28,7 +35,12 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends BridgeActivity {
 	private static final int PERMISSIONS_REQUEST_CODE = 100;
@@ -38,6 +50,8 @@ public class MainActivity extends BridgeActivity {
 	private PermissionRequest pendingWebPermissionRequest;
 	private String pendingGeoOrigin;
 	private GeolocationPermissions.Callback pendingGeoCallback;
+	private final ExecutorService adsFileCopyExecutor = Executors.newSingleThreadExecutor();
+	private static final long ADS_CACHE_MAX_AGE_MS = 2L * 60L * 60L * 1000L;
 
 	@Override
 	public void onCreate(android.os.Bundle savedInstanceState) {
@@ -320,9 +334,142 @@ public class MainActivity extends BridgeActivity {
 		}
 	}
 
+	private File getAdsUploadCacheDir() {
+		File dir = new File(getCacheDir(), "ads_upload");
+		if (!dir.exists()) {
+			dir.mkdirs();
+		}
+		return dir;
+	}
+
+	private void pruneOldAdsCacheFiles(File dir) {
+		try {
+			File[] existing = dir.listFiles();
+			if (existing == null) return;
+			long cutoff = System.currentTimeMillis() - ADS_CACHE_MAX_AGE_MS;
+			for (File f : existing) {
+				if (f.isFile() && f.lastModified() < cutoff) {
+					//noinspection ResultOfMethodCallIgnored
+					f.delete();
+				}
+			}
+		} catch (Exception ignored) {
+			// Best-effort cache cleanup
+		}
+	}
+
+	private String resolveSafeFileName(ContentResolver resolver, Uri uri, int index) {
+		String displayName = null;
+		try (Cursor cursor = resolver.query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+			if (cursor != null && cursor.moveToFirst()) {
+				int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+				if (idx >= 0) {
+					displayName = cursor.getString(idx);
+				}
+			}
+		} catch (Exception ignored) {
+			// Fallback below
+		}
+
+		if (displayName == null || displayName.trim().isEmpty()) {
+			String seg = uri.getLastPathSegment();
+			displayName = (seg != null && !seg.trim().isEmpty()) ? seg : ("ad_media_" + index);
+		}
+
+		String safeName = displayName.replaceAll("[^a-zA-Z0-9._-]", "_");
+		if (!safeName.contains(".")) {
+			String mime = null;
+			try {
+				mime = resolver.getType(uri);
+			} catch (Exception ignored) {
+				// Ignore
+			}
+			String ext = mime != null ? MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) : null;
+			if (ext != null && !ext.isEmpty()) {
+				safeName = safeName + "." + ext;
+			}
+		}
+		return System.currentTimeMillis() + "_" + index + "_" + safeName;
+	}
+
+	private Uri copyUriToLocalAdsCache(Uri uri, int index) {
+		if (uri == null) return null;
+		String scheme = uri.getScheme();
+		if ("file".equalsIgnoreCase(scheme)) {
+			return uri;
+		}
+		ContentResolver resolver = getContentResolver();
+		try {
+			resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+		} catch (Exception ignored) {
+			// Temporary content:// grants (e.g. Google Photos / MediaStore) may reject persistable flags; immediate copy still preserves bytes
+		}
+
+		File cacheDir = getAdsUploadCacheDir();
+		File destFile = new File(cacheDir, resolveSafeFileName(resolver, uri, index));
+		try (InputStream in = resolver.openInputStream(uri)) {
+			if (in == null) return uri;
+			try (FileOutputStream out = new FileOutputStream(destFile)) {
+				byte[] buffer = new byte[64 * 1024];
+				int read;
+				long total = 0;
+				while ((read = in.read(buffer)) != -1) {
+					out.write(buffer, 0, read);
+					total += read;
+				}
+				out.flush();
+				if (total > 0) {
+					return Uri.fromFile(destFile);
+				}
+			}
+		} catch (Exception ignored) {
+			// Fallback to original URI if local copy fails
+		}
+		if (destFile.exists()) {
+			//noinspection ResultOfMethodCallIgnored
+			destFile.delete();
+		}
+		return uri;
+	}
+
 	private class ViMoreWebChromeClient extends BridgeWebChromeClient {
 		ViMoreWebChromeClient(com.getcapacitor.Bridge bridge) {
 			super(bridge);
+		}
+
+		@Override
+		public boolean onShowFileChooser(
+			WebView webView,
+			final ValueCallback<Uri[]> filePathCallback,
+			FileChooserParams fileChooserParams
+		) {
+			if (filePathCallback == null) {
+				return super.onShowFileChooser(webView, null, fileChooserParams);
+			}
+
+			ValueCallback<Uri[]> wrappedCallback = new ValueCallback<Uri[]>() {
+				@Override
+				public void onReceiveValue(final Uri[] uris) {
+					if (uris == null || uris.length == 0) {
+						filePathCallback.onReceiveValue(uris);
+						return;
+					}
+					try {
+						adsFileCopyExecutor.execute(() -> {
+							pruneOldAdsCacheFiles(getAdsUploadCacheDir());
+							Uri[] copied = new Uri[uris.length];
+							for (int i = 0; i < uris.length; i++) {
+								copied[i] = copyUriToLocalAdsCache(uris[i], i);
+							}
+							runOnUiThread(() -> filePathCallback.onReceiveValue(copied));
+						});
+					} catch (Exception ignored) {
+						filePathCallback.onReceiveValue(uris);
+					}
+				}
+			};
+
+			return super.onShowFileChooser(webView, wrappedCallback, fileChooserParams);
 		}
 
 		@Override
@@ -405,6 +552,7 @@ public class MainActivity extends BridgeActivity {
 	@Override
 	public void onDestroy() {
 		applyNativeVoiceAudioMode(false, false);
+		adsFileCopyExecutor.shutdown();
 		super.onDestroy();
 	}
 

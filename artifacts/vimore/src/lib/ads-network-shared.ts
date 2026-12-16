@@ -132,8 +132,16 @@ export function formatCreditsUsd(credits: number): string {
 }
 
 export function sanitizeDestinationUrl(rawUrl: string): string {
-  const trimmed = String(rawUrl || '').trim();
+  let trimmed = String(rawUrl || '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '')
+    .trim();
   if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return '';
+  trimmed = trimmed
+    .replace(/^(https?:\/\/)+/i, (m) =>
+      /^http:\/\//i.test(m) && !/https:\/\//i.test(m) ? 'http://' : 'https://'
+    )
+    .replace(/^(https?)\/\//i, (_, proto: string) => `${proto.toLowerCase()}://`)
+    .replace(/^(https?:\/\/)(https?:\/\/)+/i, '$1');
   if (trimmed.startsWith('/')) {
     if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return '';
     return trimmed.slice(0, 1000);

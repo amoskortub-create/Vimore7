@@ -25,6 +25,7 @@ import {
 import { CREDIT_PRICES } from '@/lib/credit-pricing';
 import { getAuthenticatedProfile, getUserBalance } from '@/lib/server-helpers';
 import { roundCredits } from '@/lib/transaction-fee';
+import { sanitizeAdUrlInput, stripAdsFormatting } from '@/lib/ad-text-sanitize';
 
 const VALID_DESTINATION_TYPES = new Set<AdDestinationType>([
   'whatsapp',
@@ -99,11 +100,11 @@ export async function POST(req: NextRequest) {
     // Option 2: IN-APP PUSH covers BOTH ViMore + Other Apps for one 50 Credits/day payment
     const adTypes: NetworkAdType[] = ['push_vimore', 'push_api'];
 
-    const title = String(body.title || '').trim().slice(0, 60);
-    const description = String(body.description || '').trim().slice(0, 140);
+    const title = stripAdsFormatting(String(body.title || ''), { trim: true, maxLength: 60 });
+    const description = stripAdsFormatting(String(body.description || ''), { trim: true, maxLength: 120 });
     if (!title || !description) {
       return NextResponse.json(
-        { error: 'Ad title (max 60 chars) and description (max 140 chars) are required.' },
+        { error: 'Ad title (max 60 chars) and description (max 120 chars) are required.' },
         { status: 400 }
       );
     }
@@ -119,7 +120,10 @@ export async function POST(req: NextRequest) {
     const destinationType: AdDestinationType = VALID_DESTINATION_TYPES.has(destinationTypeRaw)
       ? destinationTypeRaw
       : 'url';
-    const destinationValue = String(body.destinationValue || '').trim().slice(0, 512);
+    const rawDestVal = String(body.destinationValue || '');
+    const destinationValue = destinationType === 'url'
+      ? sanitizeAdUrlInput(rawDestVal)
+      : stripAdsFormatting(rawDestVal, { trim: true, maxLength: 512 });
     const destinationUrl = sanitizeDestinationUrl(
       buildNetworkDestinationUrl(
         destinationType,
@@ -135,12 +139,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const buttonText = String(body.buttonText || 'Learn More').trim().slice(0, 32) || 'Learn More';
+    const buttonText =
+      stripAdsFormatting(String(body.buttonText || 'Learn More'), { trim: true, maxLength: 32 }) ||
+      'Learn More';
 
     const rawTargetApps = Array.isArray(body.targetApps)
-      ? body.targetApps.map((a: unknown) => String(a || '').trim()).filter(Boolean)
+      ? body.targetApps.map((a: unknown) => stripAdsFormatting(String(a || ''), { trim: true, maxLength: 48 })).filter(Boolean)
       : typeof body.targetApps === 'string'
-      ? body.targetApps.split(',').map((a: string) => a.trim()).filter(Boolean)
+      ? body.targetApps.split(',').map((a: string) => stripAdsFormatting(a, { trim: true, maxLength: 48 })).filter(Boolean)
       : ['All Apps'];
 
     const serializedOtherAppTargets = serializeTargetApps(
@@ -149,11 +155,11 @@ export async function POST(req: NextRequest) {
 
     const whenRaw = String(body.whenToShow || 'on_app_open').trim() as WhenToShowOption;
     const whenToShow: WhenToShowOption = VALID_WHEN_TO_SHOW.has(whenRaw) ? whenRaw : 'on_app_open';
-    const whenToShowValue = String(body.whenToShowValue || '').trim().slice(0, 64);
+    const whenToShowValue = stripAdsFormatting(String(body.whenToShowValue || ''), { trim: true, maxLength: 64 });
 
     const freqRaw = String(body.frequency || 'once_per_day').trim() as FrequencyOption;
     const frequency: FrequencyOption = VALID_FREQUENCY.has(freqRaw) ? freqRaw : 'once_per_day';
-    const frequencyValue = String(body.frequencyValue || '').trim().slice(0, 64);
+    const frequencyValue = stripAdsFormatting(String(body.frequencyValue || ''), { trim: true, maxLength: 64 });
 
     const parsedShowAfter = Math.floor(Number(body.showAfterSec ?? 0));
     const showAfterSec = Number.isFinite(parsedShowAfter)

@@ -49,9 +49,27 @@ import {
   DeveloperAdsApiCard,
   NetworkAdLivePhonePreview,
 } from "@/components/ad/ads-network-builder";
+import {
+  cacheAndPrepareAdMedia,
+  clearAdDraft,
+  ensureReadableAdFile,
+  loadAdDraft,
+  loadCachedAdFile,
+  removeCachedAdFile,
+  saveAdDraft,
+} from "@/lib/ad-media-cache";
+import {
+  handlePlainTextPaste,
+  isValidAdWebsiteUrl,
+  sanitizeAdUrlInput,
+  stripAdsFormatting,
+} from "@/lib/ad-text-sanitize";
 
 const MAX_VIDEO_SECONDS = 45;
 const DEFAULT_CAMPAIGN_DAYS = 5;
+const MAX_BUNDLE_DESC_CHARS = 300;
+const MAX_PUSH_TITLE_CHARS = 60;
+const MAX_PUSH_DESC_CHARS = 120;
 
 type ContactType = "url" | "whatsapp" | "call";
 type Tab = "create" | "campaigns" | "analytics" | "api";
@@ -143,6 +161,7 @@ export default function AdvertisePage() {
   const [netDescription, setNetDescription] = useState("");
   const [netImageFile, setNetImageFile] = useState<File | null>(null);
   const [netImagePreviewUrl, setNetImagePreviewUrl] = useState<string | null>(null);
+  const [pushMediaCacheKey, setPushMediaCacheKey] = useState<string | null>(null);
   const [netMediaType, setNetMediaType] = useState<"image" | "video">("image");
   const [netMediaDuration, setNetMediaDuration] = useState(0);
   const [netDestType, setNetDestType] = useState<AdDestinationType>("whatsapp");
@@ -164,12 +183,25 @@ export default function AdvertisePage() {
   const [actionLabel, setActionLabel] = useState("");
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  const [bundleMediaCacheKey, setBundleMediaCacheKey] = useState<string | null>(null);
   const [bundleMediaType, setBundleMediaType] = useState<"image" | "video">("video");
   const [videoDuration, setVideoDuration] = useState(0);
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
 
+  const videoFileRef = useRef<File | null>(null);
+  const netImageFileRef = useRef<File | null>(null);
+  const bundleMediaCacheKeyRef = useRef<string | null>(null);
+  const pushMediaCacheKeyRef = useRef<string | null>(null);
+  const draftHydratedRef = useRef(false);
+  videoFileRef.current = videoFile;
+  netImageFileRef.current = netImageFile;
+  bundleMediaCacheKeyRef.current = bundleMediaCacheKey;
+  pushMediaCacheKeyRef.current = pushMediaCacheKey;
+
   // Submission & Balance state
   const [isUploading, setIsUploading] = useState(false);
+  const [isPreparingBundleMedia, setIsPreparingBundleMedia] = useState(false);
+  const [isPreparingPushMedia, setIsPreparingPushMedia] = useState(false);
   const [uploadStep, setUploadStep] = useState<"idle" | "uploading" | "verifying" | "creating">("idle");
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -266,108 +298,243 @@ export default function AdvertisePage() {
     loadMyAds();
   }, [loadMyAds]);
 
-  const handleNetImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.type.startsWith("image/")) {
-      if (netImagePreviewUrl) URL.revokeObjectURL(netImagePreviewUrl);
-      setNetImageFile(file);
-      setNetImagePreviewUrl(URL.createObjectURL(file));
-      setNetMediaType("image");
-      setNetMediaDuration(0);
-      setError(null);
-      setIsInsufficient(false);
-      e.target.value = "";
+  // Restore 5-minute draft on mount (survives app switches)
+  useEffect(() => {
+    let active = true;
+    const draft = loadAdDraft();
+    if (!draft) {
+      draftHydratedRef.current = true;
       return;
     }
-    if (file.type.startsWith("video/")) {
-      const url = URL.createObjectURL(file);
-      const vid = document.createElement("video");
-      vid.preload = "metadata";
-      vid.onloadedmetadata = () => {
-        if (vid.duration > MAX_VIDEO_SECONDS) {
-          setError(`Push ad video must be ${MAX_VIDEO_SECONDS} seconds or less. Yours is ${Math.round(vid.duration)}s.`);
-          URL.revokeObjectURL(url);
-          return;
+
+    setIsBundleSelected(Boolean(draft.isBundleSelected));
+    setIsPushSelected(Boolean(draft.isPushSelected));
+    if (typeof draft.days === "number" && draft.days >= NETWORK_AD_MIN_DAYS && draft.days <= NETWORK_AD_MAX_DAYS) {
+      setDays(draft.days);
+    }
+    setBusinessName(draft.businessName || "");
+    setDetails(draft.details || "");
+    if (draft.contactType) setContactType(draft.contactType);
+    setContactValue(draft.contactValue || "");
+    setActionLabel(draft.actionLabel || "");
+    setNetTitle(draft.netTitle || "");
+    setNetDescription(draft.netDescription || "");
+    if (draft.netDestType) setNetDestType(draft.netDestType);
+    setNetDestValue(draft.netDestValue || "");
+    if (draft.netButtonText) setNetButtonText(draft.netButtonText);
+    if (Array.isArray(draft.netTargetApps) && draft.netTargetApps.length > 0) {
+      setNetTargetApps(draft.netTargetApps);
+    }
+    if (draft.netWhenToShow) setNetWhenToShow(draft.netWhenToShow as WhenToShowOption);
+    setNetWhenToShowValue(draft.netWhenToShowValue || "");
+    if (draft.netFrequency) setNetFrequency(draft.netFrequency as FrequencyOption);
+    setNetFrequencyValue(draft.netFrequencyValue || "");
+    if (typeof draft.netShowAfterSec === "number") setNetShowAfterSec(draft.netShowAfterSec);
+
+    (async () => {
+      try {
+        if (draft.bundleMediaCacheKey) {
+          const cachedBundle = await loadCachedAdFile(draft.bundleMediaCacheKey);
+          if (active && cachedBundle) {
+            setVideoFile(cachedBundle);
+            setVideoPreviewUrl(URL.createObjectURL(cachedBundle));
+            setBundleMediaCacheKey(draft.bundleMediaCacheKey);
+            setBundleMediaType(draft.bundleMediaType || (cachedBundle.type.startsWith("video/") ? "video" : "image"));
+            setVideoDuration(draft.videoDuration || 0);
+          }
         }
-        if (netImagePreviewUrl) URL.revokeObjectURL(netImagePreviewUrl);
-        setNetImageFile(file);
-        setNetImagePreviewUrl(url);
-        setNetMediaType("video");
-        setNetMediaDuration(Math.round(vid.duration));
-        setError(null);
-        setIsInsufficient(false);
-      };
-      vid.onerror = () => {
-        setError("Could not read video file.");
-        URL.revokeObjectURL(url);
-      };
-      vid.src = url;
-      e.target.value = "";
-      return;
-    }
-    setError("Please select an image or video (max 45s).");
+        if (draft.pushMediaCacheKey) {
+          const cachedPush = await loadCachedAdFile(draft.pushMediaCacheKey);
+          if (active && cachedPush) {
+            setNetImageFile(cachedPush);
+            setNetImagePreviewUrl(URL.createObjectURL(cachedPush));
+            setPushMediaCacheKey(draft.pushMediaCacheKey);
+            setNetMediaType(draft.netMediaType || (cachedPush.type.startsWith("video/") ? "video" : "image"));
+            setNetMediaDuration(draft.netMediaDuration || 0);
+          }
+        }
+      } finally {
+        if (active) draftHydratedRef.current = true;
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Save form draft in memory + storage (5-minute TTL) whenever fields or files update
+  useEffect(() => {
+    if (!draftHydratedRef.current) return;
+    saveAdDraft({
+      isBundleSelected,
+      isPushSelected,
+      days,
+      businessName,
+      details,
+      contactType,
+      contactValue,
+      actionLabel,
+      bundleMediaCacheKey,
+      bundleMediaType,
+      videoDuration,
+      netTitle,
+      netDescription,
+      netDestType,
+      netDestValue,
+      netButtonText,
+      netTargetApps,
+      netWhenToShow,
+      netWhenToShowValue,
+      netFrequency,
+      netFrequencyValue,
+      netShowAfterSec,
+      pushMediaCacheKey,
+      netMediaType,
+      netMediaDuration,
+    });
+  }, [
+    isBundleSelected,
+    isPushSelected,
+    days,
+    businessName,
+    details,
+    contactType,
+    contactValue,
+    actionLabel,
+    bundleMediaCacheKey,
+    bundleMediaType,
+    videoDuration,
+    netTitle,
+    netDescription,
+    netDestType,
+    netDestValue,
+    netButtonText,
+    netTargetApps,
+    netWhenToShow,
+    netWhenToShowValue,
+    netFrequency,
+    netFrequencyValue,
+    netShowAfterSec,
+    pushMediaCacheKey,
+    netMediaType,
+    netMediaDuration,
+  ]);
+
+  // Re-verify / rehydrate cached files if user returns after switching apps
+  useEffect(() => {
+    const refreshFromCacheOnReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      if (bundleMediaCacheKeyRef.current) {
+        ensureReadableAdFile(videoFileRef.current, bundleMediaCacheKeyRef.current)
+          .then((f) => {
+            if (!videoFileRef.current) {
+              setVideoFile(f);
+              setVideoPreviewUrl((prev) => prev || URL.createObjectURL(f));
+            }
+          })
+          .catch(() => {});
+      }
+      if (pushMediaCacheKeyRef.current) {
+        ensureReadableAdFile(netImageFileRef.current, pushMediaCacheKeyRef.current)
+          .then((f) => {
+            if (!netImageFileRef.current) {
+              setNetImageFile(f);
+              setNetImagePreviewUrl((prev) => prev || URL.createObjectURL(f));
+            }
+          })
+          .catch(() => {});
+      }
+    };
+    document.addEventListener("visibilitychange", refreshFromCacheOnReturn);
+    window.addEventListener("focus", refreshFromCacheOnReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshFromCacheOnReturn);
+      window.removeEventListener("focus", refreshFromCacheOnReturn);
+    };
+  }, []);
+
+  const handleNetImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
     e.target.value = "";
+    if (!file) return;
+    setIsPreparingPushMedia(true);
+    setError(null);
+    setIsInsufficient(false);
+    try {
+      const prepared = await cacheAndPrepareAdMedia(file, "push", MAX_VIDEO_SECONDS);
+      if (netImagePreviewUrl) URL.revokeObjectURL(netImagePreviewUrl);
+      if (pushMediaCacheKeyRef.current) {
+        removeCachedAdFile(pushMediaCacheKeyRef.current).catch(() => {});
+      }
+      setNetImageFile(prepared.file);
+      setNetImagePreviewUrl(prepared.previewUrl);
+      setPushMediaCacheKey(prepared.cacheKey);
+      setNetMediaType(prepared.mediaType);
+      setNetMediaDuration(prepared.duration);
+    } catch (err: any) {
+      const msg = String(err?.message || "");
+      if (/notreadableerror|could not be read|permission|re-pick/i.test(msg)) {
+        setError("Please re-pick image from Downloads");
+      } else {
+        setError(msg || "Please re-pick image from Downloads");
+      }
+    } finally {
+      setIsPreparingPushMedia(false);
+    }
   };
 
   const removeNetImage = () => {
     if (netImagePreviewUrl) URL.revokeObjectURL(netImagePreviewUrl);
+    if (pushMediaCacheKeyRef.current) {
+      removeCachedAdFile(pushMediaCacheKeyRef.current).catch(() => {});
+    }
     setNetImageFile(null);
     setNetImagePreviewUrl(null);
+    setPushMediaCacheKey(null);
     setNetMediaType("image");
     setNetMediaDuration(0);
   };
 
-  const handleVideoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleVideoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.type.startsWith("image/")) {
-      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
-      setVideoFile(file);
-      setVideoPreviewUrl(URL.createObjectURL(file));
-      setBundleMediaType("image");
-      setVideoDuration(0);
-      setIsVideoPlaying(false);
-      setError(null);
-      setIsInsufficient(false);
-      e.target.value = "";
-      return;
-    }
-    if (!file.type.startsWith("video/")) {
-      setError("Please upload an image or a video (max 45 seconds).");
-      e.target.value = "";
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    const vid = document.createElement("video");
-    vid.preload = "metadata";
-    vid.onloadedmetadata = () => {
-      if (vid.duration > MAX_VIDEO_SECONDS) {
-        setError(`Video must be ${MAX_VIDEO_SECONDS} seconds or less. Yours is ${Math.round(vid.duration)}s.`);
-        URL.revokeObjectURL(url);
-        return;
-      }
-      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
-      setVideoDuration(Math.round(vid.duration));
-      setBundleMediaType("video");
-      setVideoFile(file);
-      setVideoPreviewUrl(url);
-      setIsVideoPlaying(false);
-      setError(null);
-      setIsInsufficient(false);
-    };
-    vid.onerror = () => {
-      setError("Could not read video file.");
-      URL.revokeObjectURL(url);
-    };
-    vid.src = url;
     e.target.value = "";
+    if (!file) return;
+    setIsPreparingBundleMedia(true);
+    setError(null);
+    setIsInsufficient(false);
+    try {
+      const prepared = await cacheAndPrepareAdMedia(file, "bundle", MAX_VIDEO_SECONDS);
+      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+      if (bundleMediaCacheKeyRef.current) {
+        removeCachedAdFile(bundleMediaCacheKeyRef.current).catch(() => {});
+      }
+      setVideoFile(prepared.file);
+      setVideoPreviewUrl(prepared.previewUrl);
+      setBundleMediaCacheKey(prepared.cacheKey);
+      setBundleMediaType(prepared.mediaType);
+      setVideoDuration(prepared.duration);
+      setIsVideoPlaying(false);
+    } catch (err: any) {
+      const msg = String(err?.message || "");
+      if (/notreadableerror|could not be read|permission|re-pick/i.test(msg)) {
+        setError("Please re-pick image from Downloads");
+      } else {
+        setError(msg || "Please re-pick image from Downloads");
+      }
+    } finally {
+      setIsPreparingBundleMedia(false);
+    }
   };
 
   const removeVideo = () => {
     if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+    if (bundleMediaCacheKeyRef.current) {
+      removeCachedAdFile(bundleMediaCacheKeyRef.current).catch(() => {});
+    }
     setVideoFile(null);
     setVideoPreviewUrl(null);
+    setBundleMediaCacheKey(null);
     setBundleMediaType("video");
     setVideoDuration(0);
     setIsVideoPlaying(false);
@@ -386,10 +553,10 @@ export default function AdvertisePage() {
   };
 
   const buildFeedActionUrl = (): string => {
-    const val = contactValue.trim();
-    if (contactType === "whatsapp") return `https://wa.me/${val.replace(/\D/g, "")}`;
-    if (contactType === "call") return `tel:${val}`;
-    return val.startsWith("http") ? val : `https://${val}`;
+    if (contactType === "whatsapp") return `https://wa.me/${contactValue.trim().replace(/\D/g, "")}`;
+    if (contactType === "call") return `tel:${stripAdsFormatting(contactValue, { trim: true })}`;
+    const cleaned = sanitizeAdUrlInput(contactValue);
+    return /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
   };
 
   const handleSubmit = async () => {
@@ -407,40 +574,62 @@ export default function AdvertisePage() {
       return;
     }
 
+    const cleanBusinessName = stripAdsFormatting(businessName, { trim: true, maxLength: 60 });
+    const cleanDetails = stripAdsFormatting(details, { trim: true, maxLength: MAX_BUNDLE_DESC_CHARS });
+    const cleanActionLabel = stripAdsFormatting(actionLabel, { trim: true, maxLength: 30 });
+    const cleanContactValue = contactType === "url"
+      ? sanitizeAdUrlInput(contactValue)
+      : stripAdsFormatting(contactValue, { trim: true, maxLength: 64 });
+
+    const cleanNetTitle = stripAdsFormatting(netTitle, { trim: true, maxLength: MAX_PUSH_TITLE_CHARS });
+    const cleanNetDescription = stripAdsFormatting(netDescription, { trim: true, maxLength: MAX_PUSH_DESC_CHARS });
+    const cleanNetDestValue = netDestType === "url"
+      ? sanitizeAdUrlInput(netDestValue)
+      : stripAdsFormatting(netDestValue, { trim: true, maxLength: 512 });
+    const cleanNetButtonText = stripAdsFormatting(netButtonText, { trim: true, maxLength: 24 }) || "Learn More";
+
     if (isBundleSelected) {
-      if (!businessName.trim()) {
+      if (!cleanBusinessName) {
         setError("Business name is required for Ads Bundle.");
         return;
       }
-      if (!details.trim()) {
+      if (!cleanDetails) {
         setError("Ad description is required for Ads Bundle.");
         return;
       }
-      if (!contactValue.trim()) {
+      if (!cleanContactValue) {
         setError("Contact URL or number is required for Ads Bundle.");
         return;
       }
-      if (!actionLabel.trim()) {
+      if (contactType === "url" && !isValidAdWebsiteUrl(cleanContactValue)) {
+        setError("Please enter a valid Website URL for Ads Bundle (e.g. https://yourbusiness.com).");
+        return;
+      }
+      if (!cleanActionLabel) {
         setError("Action button label is required for Ads Bundle.");
         return;
       }
-      if (!videoFile) {
+      if (!videoFile && !bundleMediaCacheKeyRef.current) {
         setError("Please upload an image or video (max 45 seconds) for Ads Bundle.");
         return;
       }
     }
 
     if (isPushSelected) {
-      if (!netTitle.trim()) {
-        setError("Ad Title is required (max 60 characters).");
+      if (!cleanNetTitle) {
+        setError(`Ad Title is required (max ${MAX_PUSH_TITLE_CHARS} characters).`);
         return;
       }
-      if (!netDescription.trim()) {
-        setError("Ad Description is required (max 140 characters).");
+      if (!cleanNetDescription) {
+        setError(`Ad Description is required (max ${MAX_PUSH_DESC_CHARS} characters).`);
         return;
       }
-      if (!netDestValue.trim()) {
+      if (!cleanNetDestValue) {
         setError("Please enter a destination (WhatsApp number, URL, ViMore Post, or Profile).");
+        return;
+      }
+      if (netDestType === "url" && !isValidAdWebsiteUrl(cleanNetDestValue)) {
+        setError("Please enter a valid Website URL for Push Ad (e.g. https://yourbusiness.com).");
         return;
       }
     }
@@ -461,29 +650,41 @@ export default function AdvertisePage() {
     let uploadedPosterId: string | null = null;
 
     try {
+      let readyPushFile: File | null = null;
+      if (isPushSelected && (netImageFile || pushMediaCacheKeyRef.current)) {
+        readyPushFile = await ensureReadableAdFile(netImageFileRef.current ?? netImageFile, pushMediaCacheKeyRef.current);
+      }
+
+      let readyBundleFile: File | null = null;
+      if (isBundleSelected) {
+        readyBundleFile = await ensureReadableAdFile(videoFileRef.current ?? videoFile, bundleMediaCacheKeyRef.current);
+      }
+
       const { uploadLargeViaClient } = await import("@/lib/upload");
       setUploadStep("uploading");
       setUploadProgress(12);
 
       let uploadedImageUrl = "";
-      if (isPushSelected && netImageFile) {
-        uploadedImageId = await uploadLargeViaClient(netImageFile, BUCKET.POST_MEDIA, undefined, {
+      if (isPushSelected && readyPushFile) {
+        uploadedImageId = await uploadLargeViaClient(readyPushFile, BUCKET.POST_MEDIA, undefined, {
           onProgress: (pct) => setUploadProgress(Math.min(40, 10 + Math.round(pct * 30))),
+          skipImageOptimization: netMediaType === "image" && readyPushFile.size <= 2 * 1024 * 1024,
         });
         uploadedImageUrl = getFileUrl(BUCKET.POST_MEDIA, uploadedImageId);
       }
 
       let uploadedVideoUrl = "";
       let popupImageUrl = "";
-      if (isBundleSelected && videoFile) {
-        uploadedVideoId = await uploadLargeViaClient(videoFile, BUCKET.POST_MEDIA, undefined, {
+      if (isBundleSelected && readyBundleFile) {
+        uploadedVideoId = await uploadLargeViaClient(readyBundleFile, BUCKET.POST_MEDIA, undefined, {
           onProgress: (pct) => setUploadProgress(Math.min(70, 40 + Math.round(pct * 30))),
+          skipImageOptimization: bundleMediaType === "image" && readyBundleFile.size <= 2 * 1024 * 1024,
         });
         uploadedVideoUrl = getFileUrl(BUCKET.POST_MEDIA, uploadedVideoId);
 
         // Extract poster image from uploaded video so bundled Pop-up API ad renders crisply in partner apps
         if (bundleMediaType === "video") {
-          const posterFile = await extractVideoPosterFile(videoFile);
+          const posterFile = await extractVideoPosterFile(readyBundleFile);
           if (posterFile) {
             uploadedPosterId = await uploadLargeViaClient(posterFile, BUCKET.POST_MEDIA, undefined, {
               onProgress: (pct) => setUploadProgress(Math.min(80, 70 + Math.round(pct * 10))),
@@ -511,10 +712,10 @@ export default function AdvertisePage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             userId: currentUser.$id,
-            businessName: businessName.trim(),
-            details: details.trim(),
+            businessName: cleanBusinessName,
+            details: cleanDetails,
             actionUrl: buildFeedActionUrl(),
-            actionLabel: actionLabel.trim(),
+            actionLabel: cleanActionLabel,
             placements: AD_PLACEMENTS,
             placement: serializePlacements(AD_PLACEMENTS),
             days,
@@ -526,9 +727,9 @@ export default function AdvertisePage() {
             popupImageId: uploadedPosterId || (bundleMediaType === "image" ? uploadedVideoId : uploadedImageId) || "",
             targetApps: netTargetApps,
             whenToShow: netWhenToShow,
-            whenToShowValue: netWhenToShowValue.trim(),
+            whenToShowValue: stripAdsFormatting(netWhenToShowValue, { trim: true, maxLength: 64 }),
             frequency: netFrequency,
-            frequencyValue: netFrequencyValue.trim(),
+            frequencyValue: stripAdsFormatting(netFrequencyValue, { trim: true, maxLength: 64 }),
             showAfterSec: netShowAfterSec,
             minBalanceRequired: combinedTotalCost,
           }),
@@ -562,19 +763,19 @@ export default function AdvertisePage() {
           body: JSON.stringify({
             plan: "in_app_push",
             adTypes: ["push_vimore", "push_api"],
-            title: netTitle.trim(),
-            description: netDescription.trim(),
+            title: cleanNetTitle,
+            description: cleanNetDescription,
             mediaType: netMediaType,
             imageUrl: uploadedImageUrl,
             imageId: uploadedImageId || "",
             destinationType: netDestType,
-            destinationValue: netDestValue.trim(),
-            buttonText: netButtonText.trim() || "Learn More",
+            destinationValue: cleanNetDestValue,
+            buttonText: cleanNetButtonText,
             targetApps: netTargetApps,
             whenToShow: netWhenToShow,
-            whenToShowValue: netWhenToShowValue.trim(),
+            whenToShowValue: stripAdsFormatting(netWhenToShowValue, { trim: true, maxLength: 64 }),
             frequency: netFrequency,
-            frequencyValue: netFrequencyValue.trim(),
+            frequencyValue: stripAdsFormatting(netFrequencyValue, { trim: true, maxLength: 64 }),
             showAfterSec: netShowAfterSec,
             days,
             minBalanceRequired: pushTotalCost,
@@ -617,6 +818,7 @@ export default function AdvertisePage() {
         removeVideo();
       }
       setDays(DEFAULT_CAMPAIGN_DAYS);
+      clearAdDraft();
 
       setSuccessMsg(`Campaign launched for ${launchedLabels.join(" + ")}!`);
       await Promise.all([loadMyAds(), refreshCampaigns()]);
@@ -632,7 +834,12 @@ export default function AdvertisePage() {
       if (uploadedPosterId) {
         await storage.deleteFile(BUCKET.POST_MEDIA, uploadedPosterId).catch(() => {});
       }
-      setError(err?.message || "Failed to submit ad. Please try again.");
+      const rawMsg = String(err?.message || "");
+      if (/notreadableerror|could not be read|permission.*read|pick it again|re-pick/i.test(rawMsg)) {
+        setError("Please re-pick image from Downloads");
+      } else {
+        setError(rawMsg || "Failed to submit ad. Please try again.");
+      }
       triggerHaptic(50);
     } finally {
       setIsUploading(false);
@@ -927,7 +1134,9 @@ export default function AdvertisePage() {
                     <Input
                       placeholder="e.g. Amos Clothing Store"
                       value={businessName}
-                      onChange={(e) => setBusinessName(e.target.value)}
+                      onChange={(e) => setBusinessName(stripAdsFormatting(e.target.value, { trim: false, collapseSpaces: false, maxLength: 60 }))}
+                      onPaste={(e) => handlePlainTextPaste(e, businessName, setBusinessName, { maxLength: 60 })}
+                      onBlur={() => setBusinessName((v) => stripAdsFormatting(v, { trim: true, maxLength: 60 }))}
                       className="h-12 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
                       maxLength={60}
                     />
@@ -940,11 +1149,16 @@ export default function AdvertisePage() {
                     <Textarea
                       placeholder="Describe your product or service..."
                       value={details}
-                      onChange={(e) => setDetails(e.target.value)}
+                      onChange={(e) => setDetails(stripAdsFormatting(e.target.value, { trim: false, collapseSpaces: false, maxLength: MAX_BUNDLE_DESC_CHARS }))}
+                      onPaste={(e) => handlePlainTextPaste(e, details, setDetails, { maxLength: MAX_BUNDLE_DESC_CHARS })}
+                      onBlur={() => setDetails((v) => stripAdsFormatting(v, { trim: true, maxLength: MAX_BUNDLE_DESC_CHARS }))}
                       className="rounded-2xl bg-secondary/20 border-none text-sm resize-none"
                       rows={3}
-                      maxLength={300}
+                      maxLength={MAX_BUNDLE_DESC_CHARS}
                     />
+                    <p className="text-[9px] text-muted-foreground font-bold text-right">
+                      {details.length} / {MAX_BUNDLE_DESC_CHARS}
+                    </p>
                   </div>
 
                   <div className="space-y-1.5">
@@ -996,7 +1210,27 @@ export default function AdvertisePage() {
                         contactType === "url" ? "https://yourbusiness.com" : "+231 xxx xxx xxxx"
                       }
                       value={contactValue}
-                      onChange={(e) => setContactValue(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (contactType === "url") {
+                          setContactValue(sanitizeAdUrlInput(val));
+                        } else {
+                          setContactValue(stripAdsFormatting(val, { trim: false, collapseSpaces: false, maxLength: 64 }));
+                        }
+                      }}
+                      onPaste={(e) =>
+                        handlePlainTextPaste(e, contactValue, setContactValue, {
+                          isUrl: contactType === "url",
+                          maxLength: contactType === "url" ? 512 : 64,
+                        })
+                      }
+                      onBlur={() => {
+                        if (contactType === "url") {
+                          setContactValue((v) => sanitizeAdUrlInput(v));
+                        } else {
+                          setContactValue((v) => stripAdsFormatting(v, { trim: true, maxLength: 64 }));
+                        }
+                      }}
                       type={contactType === "url" ? "url" : "tel"}
                       className="h-12 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
                     />
@@ -1015,7 +1249,9 @@ export default function AdvertisePage() {
                           : "Call Now"
                       }
                       value={actionLabel}
-                      onChange={(e) => setActionLabel(e.target.value)}
+                      onChange={(e) => setActionLabel(stripAdsFormatting(e.target.value, { trim: false, collapseSpaces: false, maxLength: 30 }))}
+                      onPaste={(e) => handlePlainTextPaste(e, actionLabel, setActionLabel, { maxLength: 30 })}
+                      onBlur={() => setActionLabel((v) => stripAdsFormatting(v, { trim: true, maxLength: 30 }))}
                       className="h-12 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
                       maxLength={30}
                     />
@@ -1124,35 +1360,39 @@ export default function AdvertisePage() {
                     {/* Title */}
                     <div className="space-y-1.5">
                       <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                        Ad Title (Max 60 chars)
+                        Ad Title (Max {MAX_PUSH_TITLE_CHARS} chars)
                       </label>
                       <Input
                         placeholder="e.g. New Shop in Red Light - 50% Off!"
                         value={netTitle}
-                        onChange={(e) => setNetTitle(e.target.value)}
-                        maxLength={60}
+                        onChange={(e) => setNetTitle(stripAdsFormatting(e.target.value, { trim: false, collapseSpaces: false, maxLength: MAX_PUSH_TITLE_CHARS }))}
+                        onPaste={(e) => handlePlainTextPaste(e, netTitle, setNetTitle, { maxLength: MAX_PUSH_TITLE_CHARS })}
+                        onBlur={() => setNetTitle((v) => stripAdsFormatting(v, { trim: true, maxLength: MAX_PUSH_TITLE_CHARS }))}
+                        maxLength={MAX_PUSH_TITLE_CHARS}
                         className="h-12 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
                       />
                       <p className="text-[9px] text-muted-foreground font-bold text-right">
-                        {netTitle.length}/60
+                        {netTitle.length} / {MAX_PUSH_TITLE_CHARS}
                       </p>
                     </div>
 
                     {/* Description */}
                     <div className="space-y-1.5">
                       <label className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
-                        Ad Description (Max 140 chars)
+                        Ad Description (Max {MAX_PUSH_DESC_CHARS} chars)
                       </label>
                       <Textarea
                         placeholder="Short, clear offer for customers..."
                         value={netDescription}
-                        onChange={(e) => setNetDescription(e.target.value)}
-                        maxLength={140}
+                        onChange={(e) => setNetDescription(stripAdsFormatting(e.target.value, { trim: false, collapseSpaces: false, maxLength: MAX_PUSH_DESC_CHARS }))}
+                        onPaste={(e) => handlePlainTextPaste(e, netDescription, setNetDescription, { maxLength: MAX_PUSH_DESC_CHARS })}
+                        onBlur={() => setNetDescription((v) => stripAdsFormatting(v, { trim: true, maxLength: MAX_PUSH_DESC_CHARS }))}
+                        maxLength={MAX_PUSH_DESC_CHARS}
                         rows={2}
                         className="rounded-2xl bg-secondary/20 border-none text-sm resize-none"
                       />
                       <p className="text-[9px] text-muted-foreground font-bold text-right">
-                        {netDescription.length}/140
+                        {netDescription.length} / {MAX_PUSH_DESC_CHARS}
                       </p>
                     </div>
 
@@ -1260,7 +1500,27 @@ export default function AdvertisePage() {
                             : "@username or https://vimore.cfd/profile/..."
                         }
                         value={netDestValue}
-                        onChange={(e) => setNetDestValue(e.target.value)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (netDestType === "url") {
+                            setNetDestValue(sanitizeAdUrlInput(val));
+                          } else {
+                            setNetDestValue(stripAdsFormatting(val, { trim: false, collapseSpaces: false, maxLength: 512 }));
+                          }
+                        }}
+                        onPaste={(e) =>
+                          handlePlainTextPaste(e, netDestValue, setNetDestValue, {
+                            isUrl: netDestType === "url",
+                            maxLength: 512,
+                          })
+                        }
+                        onBlur={() => {
+                          if (netDestType === "url") {
+                            setNetDestValue((v) => sanitizeAdUrlInput(v));
+                          } else {
+                            setNetDestValue((v) => stripAdsFormatting(v, { trim: true, maxLength: 512 }));
+                          }
+                        }}
                         className="h-12 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
                       />
                     </div>
@@ -1289,7 +1549,9 @@ export default function AdvertisePage() {
                       </div>
                       <Input
                         value={netButtonText}
-                        onChange={(e) => setNetButtonText(e.target.value)}
+                        onChange={(e) => setNetButtonText(stripAdsFormatting(e.target.value, { trim: false, collapseSpaces: false, maxLength: 24 }))}
+                        onPaste={(e) => handlePlainTextPaste(e, netButtonText, setNetButtonText, { maxLength: 24 })}
+                        onBlur={() => setNetButtonText((v) => stripAdsFormatting(v, { trim: true, maxLength: 24 }))}
                         maxLength={24}
                         placeholder="Custom button label"
                         className="h-11 rounded-2xl bg-secondary/20 border-none text-sm font-bold"
@@ -1359,7 +1621,8 @@ export default function AdvertisePage() {
                       <Input
                         placeholder="Custom App Name (e.g. ShopLR)"
                         value={customAppInput}
-                        onChange={(e) => setCustomAppInput(e.target.value)}
+                        onChange={(e) => setCustomAppInput(stripAdsFormatting(e.target.value, { trim: false, collapseSpaces: false, maxLength: 40 }))}
+                        onPaste={(e) => handlePlainTextPaste(e, customAppInput, setCustomAppInput, { maxLength: 40 })}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") {
                             e.preventDefault();
@@ -1410,7 +1673,8 @@ export default function AdvertisePage() {
                               : "Hours (e.g. 4)"
                           }
                           value={netWhenToShowValue}
-                          onChange={(e) => setNetWhenToShowValue(e.target.value)}
+                          onChange={(e) => setNetWhenToShowValue(stripAdsFormatting(e.target.value, { trim: false, collapseSpaces: false, maxLength: 64 }))}
+                          onPaste={(e) => handlePlainTextPaste(e, netWhenToShowValue, setNetWhenToShowValue, { maxLength: 64 })}
                           className="h-10 rounded-xl bg-white dark:bg-card border border-border text-xs font-bold"
                         />
                       )}
@@ -1437,7 +1701,8 @@ export default function AdvertisePage() {
                         <Input
                           placeholder="e.g. 2 per day"
                           value={netFrequencyValue}
-                          onChange={(e) => setNetFrequencyValue(e.target.value)}
+                          onChange={(e) => setNetFrequencyValue(stripAdsFormatting(e.target.value, { trim: false, collapseSpaces: false, maxLength: 64 }))}
+                          onPaste={(e) => handlePlainTextPaste(e, netFrequencyValue, setNetFrequencyValue, { maxLength: 64 })}
                           className="h-10 rounded-xl bg-white dark:bg-card border border-border text-xs font-bold"
                         />
                       )}
@@ -1657,13 +1922,18 @@ export default function AdvertisePage() {
 
               <Button
                 onClick={handleSubmit}
-                disabled={isUploading || !hasAnySelected}
+                disabled={isUploading || isPreparingBundleMedia || isPreparingPushMedia || !hasAnySelected}
                 className="w-full h-14 rounded-2xl bg-primary text-white font-black italic uppercase tracking-widest text-sm gap-2 shadow-xl shadow-primary/20 hover:bg-primary/90 transition-all active:scale-[0.98] disabled:opacity-60"
               >
                 {isUploading ? (
                   <>
                     <Loader2 className="h-5 w-5 animate-spin" />
                     {uploadStepLabel[uploadStep] || "Processing..."}
+                  </>
+                ) : isPreparingBundleMedia || isPreparingPushMedia ? (
+                  <>
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                    Preparing media...
                   </>
                 ) : !hasAnySelected ? (
                   <>

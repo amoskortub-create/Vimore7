@@ -1,12 +1,8 @@
 {
-  "components/feed/create-story-modal.tsx -> @/lib/upload": {
-    "id": "components/feed/create-story-modal.tsx -> @/lib/upload",
-    "files": []
-  },
-  "components/feed/create-story-modal.tsx -> heic2any": {
-    "id": "components/feed/create-story-modal.tsx -> heic2any",
+  "app/advertise/_client.tsx -> @/lib/upload": {
+    "id": "app/advertise/_client.tsx -> @/lib/upload",
     "files": [
-      "static/chunks/_app-pages-browser_node_modules_bun_heic2any_0_0_4_node_modules_heic2any_dist_heic2any_js.js"
+      "static/chunks/_app-pages-browser_src_lib_upload_ts.js"
     ]
   },
   "components/layout/deferred-global-ui.tsx -> @/components/ad/ad-portal": {

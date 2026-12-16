@@ -722,7 +722,7 @@ const ReelItem = memo(function ReelItem({
   };
 
   const fmt = (n: number) => (n >= 1000000 ? `${(n / 1000000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : n.toString());
-  const posterUrl = reel.isCampaign
+  const posterUrl = reel.isCampaignReel
     ? (reel.image || undefined)
     : (getAdaptivePreview(reel.image, 'fullscreen', netTier) || reel.image || undefined);
 

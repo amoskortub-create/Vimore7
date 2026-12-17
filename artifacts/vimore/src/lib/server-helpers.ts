@@ -4,7 +4,7 @@ import type { NextRequest } from 'next/server';
 import { Query, ID } from 'node-appwrite';
 import { getAdminDatabases, DATABASE_ID } from './appwrite-server';
 import { getSessionUser, type SessionUser } from './session';
-import { COL } from './appwrite';
+import { BUCKET, COL, getFileUrl, isMediaUrl, toProxyUrl } from './appwrite';
 
 export const APPWRITE_ENDPOINT = (
   process.env.NEXT_PUBLIC_APPWRITE_ENDPOINT || 'https://appwrite.mediatechliberia.online/v1'
@@ -120,6 +120,18 @@ export function getClientIp(req: NextRequest | Request): string {
   return req.headers.get('x-real-ip') || '0.0.0.0';
 }
 
+function normalizeNotificationAvatar(raw: unknown): string {
+  const val = typeof raw === 'string' ? raw.trim() : '';
+  if (!val) return '';
+  if (val === '/icon.svg' || val.startsWith('/icons/')) return val;
+  if (val.startsWith('/api/file/') || val.includes('/storage/buckets/')) {
+    return toProxyUrl(val);
+  }
+  if (isMediaUrl(val)) return val;
+  if (isValidFileId(val)) return getFileUrl(BUCKET.AVATARS, val);
+  return '';
+}
+
 export async function safeNotify(data: {
   user_id: string;
   from_user_id?: string;
@@ -133,11 +145,23 @@ export async function safeNotify(data: {
 }): Promise<void> {
   try {
     const db = getAdminDatabases();
+    let resolvedAvatar = normalizeNotificationAvatar(data.from_user_avatar);
+    const fromUserId = typeof data.from_user_id === 'string' ? data.from_user_id.trim() : '';
+    if (!resolvedAvatar && fromUserId && fromUserId !== 'system') {
+      const sender = await db.getDocument(DATABASE_ID, COL.USERS, fromUserId).catch(() => null);
+      if (sender) {
+        resolvedAvatar =
+          normalizeNotificationAvatar(sender.avatar_id) ||
+          normalizeNotificationAvatar(sender.avatar);
+      }
+    }
+
     await db.createDocument(DATABASE_ID, COL.NOTIFICATIONS, ID.unique(), {
       user_id: data.user_id,
-      from_user_id: data.from_user_id || 'system',
+      from_user_id: fromUserId || 'system',
       from_user_name: data.from_user_name || 'ViMore',
-      from_user_avatar: data.from_user_avatar || '',
+      from_user_avatar: resolvedAvatar,
+      avatar: resolvedAvatar,
       type: data.type,
       title: data.title,
       content: data.content,

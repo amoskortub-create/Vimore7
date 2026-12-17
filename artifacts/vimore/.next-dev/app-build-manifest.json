@@ -26,15 +26,30 @@
       "static/chunks/main-app.js",
       "static/chunks/app/api/[...path]/route.js"
     ],
-    "/api/ads/push-state/route": [
+    "/notifications/loading": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/api/ads/push-state/route.js"
+      "static/chunks/app/notifications/loading.js"
     ],
-    "/api/ads/next/route": [
+    "/notifications/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/api/ads/next/route.js"
+      "static/chunks/app/notifications/page.js"
+    ],
+    "/reels/layout": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/reels/layout.js"
+    ],
+    "/reels/loading": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/reels/loading.js"
+    ],
+    "/reels/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/reels/page.js"
     ]
   }
 }

@@ -9,6 +9,7 @@ import { RightSidebar } from "@/components/layout/right-sidebar";
 import { useNotifications, NotificationNode } from "@/context/NotificationContext";
 import { usePosts } from "@/context/PostContext";
 import { cn } from "@/lib/utils";
+import { avatarFallback } from "@/lib/appwrite";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { useRouter } from "next/navigation";
@@ -246,7 +247,9 @@ export default function NotificationsPage() {
                             isUnread ? "border-primary/30" : "border-transparent"
                           )}>
                             <AvatarImage src={node.avatar || (node.type !== "SYSTEM" ? node.image : undefined) || (node.type === "SYSTEM" ? "/icon.svg" : undefined)} />
-                            <AvatarFallback className="text-xs font-black">V</AvatarFallback>
+                            <AvatarFallback className="text-xs font-black">
+                              {avatarFallback(node.fromUserName || node.targetUsername || (node.type === "SYSTEM" ? "ViMore" : node.title))}
+                            </AvatarFallback>
                           </Avatar>
                           <div className={cn(
                             "absolute -bottom-1 -right-1 h-6 w-6 rounded-full flex items-center justify-center border-2 border-white dark:border-card shadow-sm",

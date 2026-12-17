@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ID } from 'node-appwrite';
 import { DATABASE_ID, getAdminDatabases } from '@/lib/appwrite-server';
-import { BUCKET, COL, getFileUrl } from '@/lib/appwrite';
+import { COL } from '@/lib/appwrite';
 import { getAuthenticatedProfile, isValidFileId } from '@/lib/server-helpers';
 
 const ALLOWED_VISIBILITIES = new Set(['public', 'followers', 'friends', 'private']);
@@ -25,39 +25,60 @@ export async function POST(req: NextRequest) {
     }
 
     const db = getAdminDatabases();
-    const videoUrl = getFileUrl(BUCKET.REEL_MEDIA, videoFileId);
-    const coverUrl = coverFileId ? getFileUrl(BUCKET.REEL_MEDIA, coverFileId) : undefined;
     const rawVisibility = String(body.visibility || 'public').trim().toLowerCase();
     const visibility = ALLOWED_VISIBILITIES.has(rawVisibility) ? rawVisibility : 'public';
     const rawDuration = Number(body.totalDuration || 0);
-    const duration = Number.isFinite(rawDuration) ? Math.max(0, Math.min(1800, Math.round(rawDuration))) : 0;
+    const duration = Number.isFinite(rawDuration) ? Math.max(0, Math.min(7200, Math.round(rawDuration))) : 0;
+    const rawEffect = String(body.effect || '').trim().slice(0, 50);
 
-    const postDoc = await db.createDocument(DATABASE_ID, COL.POSTS, ID.unique(), {
+    const sound = body.selectedSound && typeof body.selectedSound === 'object' ? body.selectedSound : null;
+    const rawSoundId = sound?.fileId || sound?.id ? String(sound.fileId || sound.id).trim().slice(0, 36) : '';
+    const rawSoundTitle = sound?.title || sound?.name ? String(sound.title || sound.name).trim().slice(0, 128) : '';
+    const rawSoundArtist = sound?.artist ? String(sound.artist).trim().slice(0, 128) : '';
+    const rawSoundStart = Number(sound?.startTime ?? 0);
+
+    const corePayload: Record<string, any> = {
       user_id: session.authUser.$id,
-      username: String(session.profileDoc.username || '').slice(0, 80),
-      name: String(session.profileDoc.name || session.profileDoc.username || '').slice(0, 120),
-      avatar: String(session.profileDoc.avatar || ''),
       type: 'reel',
-      content: String(body.caption || '').trim().slice(0, 2200),
+      content: String(body.caption || '').trim().slice(0, 5000),
+      media_url: videoFileId,
       video_id: videoFileId,
-      video_url: videoUrl,
-      media_url: videoUrl,
-      ...(coverUrl ? { cover_url: coverUrl, thumbnail_url: coverUrl } : {}),
-      duration,
-      effect: String(body.effect || 'none').slice(0, 50),
-      visibility,
-      allow_comments: body.allowComments !== false,
-      allow_duet: body.allowDuet !== false,
-      allow_downloads: body.allowDownloads !== false,
-      sound_name: body.selectedSound?.title || body.selectedSound?.name
-        ? String(body.selectedSound?.title || body.selectedSound?.name).slice(0, 120)
-        : undefined,
+      comments_disabled: body.allowComments === false,
       likes_count: 0,
       unlikes_count: 0,
       comments_count: 0,
       shares_count: 0,
       views_count: 0,
-    });
+      is_locked: false,
+      is_boosted: false,
+      boost_current_views: 0,
+    };
+
+    const fullPayload: Record<string, any> = {
+      ...corePayload,
+      duration,
+      visibility,
+      allow_duet: body.allowDuet !== false,
+      allow_downloads: body.allowDownloads !== false,
+      ...(coverFileId ? { reel_cover_file_id: coverFileId } : {}),
+      ...(rawEffect && rawEffect !== 'none' ? { effects_applied: [rawEffect] } : {}),
+      ...(rawSoundId ? { sound_id: rawSoundId } : {}),
+      ...(rawSoundTitle ? { sound_title: rawSoundTitle } : {}),
+      ...(rawSoundArtist ? { sound_artist: rawSoundArtist } : {}),
+      ...(Number.isFinite(rawSoundStart) && rawSoundStart > 0 ? { sound_start_time: rawSoundStart } : {}),
+    };
+
+    let postDoc: any;
+    try {
+      postDoc = await db.createDocument(DATABASE_ID, COL.POSTS, ID.unique(), fullPayload);
+    } catch (createErr: any) {
+      const msg = String(createErr?.message || '');
+      if (msg.includes('Unknown attribute') || createErr?.code === 400) {
+        postDoc = await db.createDocument(DATABASE_ID, COL.POSTS, ID.unique(), corePayload);
+      } else {
+        throw createErr;
+      }
+    }
 
     void db
       .updateDocument(DATABASE_ID, COL.USERS, session.authUser.$id, {

@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, ReactNode } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { usePosts } from '@/context/PostContext';
-import { databases, DATABASE_ID, COL, ID, Query } from '@/lib/appwrite';
+import { databases, DATABASE_ID, COL, BUCKET, ID, Query, getFileUrl, isMediaUrl, toProxyUrl } from '@/lib/appwrite';
 import { firePush } from '@/lib/push-fire';
 import { authFetch } from '@/lib/auth-fetch';
 import { subscribeToPush } from '@/lib/push-notifications';
@@ -27,6 +27,7 @@ export interface NotificationNode {
   time: string;
   isRead: boolean;
   recipientId?: string;
+  fromUserName?: string;
   avatar?: string;
   image?: string;
   actionLabel?: string;
@@ -78,6 +79,20 @@ function formatTimeAgoSimple(dateStr: string): string {
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
   return `${Math.floor(diff / 86400)}d ago`;
+}
+
+function normalizeNotificationAvatar(raw: unknown): string | undefined {
+  const val = typeof raw === 'string' ? raw.trim() : '';
+  if (!val) return undefined;
+  if (val === '/icon.svg' || val.startsWith('/icons/')) return val;
+  if (val.startsWith('/api/file/') || val.includes('/storage/buckets/')) {
+    return toProxyUrl(val) || undefined;
+  }
+  if (isMediaUrl(val)) return val;
+  if (/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,63}$/.test(val) && !val.includes('..')) {
+    return getFileUrl(BUCKET.AVATARS, val) || undefined;
+  }
+  return undefined;
 }
 
 export function NotificationProvider({ children }: { children: ReactNode }) {
@@ -132,8 +147,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           postId: doc.post_id || undefined,
           trackId: doc.track_id || undefined,
           targetUsername: doc.target_username || undefined,
-          avatar: doc.avatar || undefined,
-          image: doc.image || undefined,
+          fromUserName: doc.from_user_name || undefined,
+          avatar: normalizeNotificationAvatar(doc.avatar || doc.from_user_avatar),
+          image: doc.image ? (doc.image.startsWith('/api/file/') || doc.image.includes('/storage/buckets/') ? toProxyUrl(doc.image) : doc.image) : undefined,
           actionLabel: doc.action_label ? sanitizeNotificationText(doc.action_label) : undefined,
           actionHref: doc.action_href || undefined,
         }));
@@ -161,8 +177,12 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   const addSignal = useCallback((signal: Omit<NotificationNode, 'id' | 'time' | 'isRead'>) => {
     const localId = 'notif_' + Date.now();
+    const currentUserAvatar = normalizeNotificationAvatar(currentUser?.avatar);
+    const signalAvatar = normalizeNotificationAvatar(signal.avatar) || currentUserAvatar;
     const newNotif: NotificationNode = {
       ...signal,
+      avatar: signalAvatar,
+      fromUserName: signal.fromUserName || currentUser?.name || currentUser?.username,
       id: localId,
       time: 'Just now',
       isRead: false,
@@ -177,7 +197,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         user_id: targetUserId,
         from_user_id: currentUser?.$id || '',
         from_user_name: currentUser?.name || currentUser?.username || '',
-        from_user_avatar: currentUser?.avatar || '',
+        from_user_avatar: currentUserAvatar || signalAvatar || '',
         type: signal.type,
         message: signal.content || signal.title || '',
         is_read: false,
@@ -189,7 +209,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       if (signal.targetUsername) notifData.target_username = signal.targetUsername;
       if (signal.actionHref) notifData.action_href = signal.actionHref;
       if (signal.actionLabel) notifData.action_label = signal.actionLabel;
-      if (signal.avatar) notifData.avatar = signal.avatar;
+      if (signalAvatar) notifData.avatar = signalAvatar;
       databases.createDocument(DATABASE_ID, COL.NOTIFICATIONS, ID.unique(), notifData)
         .then((doc) => {
           // Replace the temporary optimistic ID with the persisted Appwrite ID.

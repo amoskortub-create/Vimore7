@@ -88,10 +88,10 @@ function normalizeNotificationAvatar(raw: unknown): string | undefined {
   if (val.startsWith('/api/file/') || val.includes('/storage/buckets/')) {
     return toProxyUrl(val) || undefined;
   }
-  if (isMediaUrl(val)) return val;
   if (/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,63}$/.test(val) && !val.includes('..')) {
     return getFileUrl(BUCKET.AVATARS, val) || undefined;
   }
+  if (isMediaUrl(val)) return val;
   return undefined;
 }
 

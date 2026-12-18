@@ -221,8 +221,9 @@ self.addEventListener('fetch', event => {
   const { request } = event;
   if (request.method !== 'GET') return;
   try {
-    const pathname = new URL(request.url).pathname.toLowerCase();
-    if (pathname.endsWith('.apk') || pathname.startsWith('/downloads/')) return;
+    const parsedUrl = new URL(request.url);
+    const pathname = parsedUrl.pathname.toLowerCase();
+    if (pathname.endsWith('.apk') || pathname.startsWith('/downloads/') || parsedUrl.searchParams.has('download')) return;
   } catch {}
   if (isPrivateFileUrl(request.url)) return;
 

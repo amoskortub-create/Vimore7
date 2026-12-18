@@ -136,14 +136,36 @@ export default function EarningsPage() {
     return Math.round(roundedCreditAmount * CREDIT_LIMITS.creditUsdRate * 100) / 100;
   }, [roundedCreditAmount]);
 
+  const withinWithdrawRange = useMemo(() => {
+    return (
+      roundedCreditAmount >= CREDIT_LIMITS.withdrawMin &&
+      roundedCreditAmount <= CREDIT_LIMITS.withdrawMax
+    );
+  }, [roundedCreditAmount]);
+
   const hasEnoughBalance = useMemo(() => {
     return roundedCreditAmount > 0 && roundedCreditAmount <= creditBalance;
   }, [roundedCreditAmount, creditBalance]);
+
+  const withdrawValidationError = useMemo(() => {
+    if (roundedCreditAmount <= 0) return null;
+    if (roundedCreditAmount < CREDIT_LIMITS.withdrawMin) {
+      return `Minimum withdrawal is ${CREDIT_LIMITS.withdrawMin.toLocaleString()} Credits`;
+    }
+    if (roundedCreditAmount > CREDIT_LIMITS.withdrawMax) {
+      return `Maximum withdrawal is ${CREDIT_LIMITS.withdrawMax.toLocaleString()} Credits at once`;
+    }
+    if (!hasEnoughBalance) {
+      return "Insufficient Credit balance";
+    }
+    return null;
+  }, [roundedCreditAmount, hasEnoughBalance]);
 
   const canProceed =
     Boolean(payoutMethod) &&
     accountName.trim().length > 0 &&
     accountNumber.trim().length > 0 &&
+    withinWithdrawRange &&
     hasEnoughBalance;
 
   const resetPortal = () => {
@@ -572,24 +594,27 @@ export default function EarningsPage() {
                       </span>
                     </div>
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <Input
                       type="number"
-                      min="1"
+                      min={CREDIT_LIMITS.withdrawMin}
+                      max={CREDIT_LIMITS.withdrawMax}
                       step="any"
-                      placeholder="0"
+                      placeholder={String(CREDIT_LIMITS.withdrawMin)}
                       className={cn(
                         "h-16 bg-white/5 border-white/10 rounded-xl text-3xl font-black italic text-white px-5 focus-visible:ring-primary/40 placeholder:text-white/20",
-                        roundedCreditAmount > 0 &&
-                          !hasEnoughBalance &&
-                          "text-red-400 border-red-500/40"
+                        withdrawValidationError && "text-red-400 border-red-500/40"
                       )}
                       value={amount}
                       onChange={(e) => setAmount(e.target.value)}
                     />
-                    {roundedCreditAmount > 0 && !hasEnoughBalance && (
+                    <p className="text-[10px] text-white/45 font-bold uppercase tracking-wider px-1">
+                      Min {CREDIT_LIMITS.withdrawMin.toLocaleString()} · Max{" "}
+                      {CREDIT_LIMITS.withdrawMax.toLocaleString()} Credits at once
+                    </p>
+                    {withdrawValidationError && (
                       <p className="text-[10px] text-red-400 font-bold uppercase px-1">
-                        Insufficient Credit balance
+                        {withdrawValidationError}
                       </p>
                     )}
                   </div>

@@ -31,6 +31,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (amount < CREDIT_LIMITS.withdrawMin || amount > CREDIT_LIMITS.withdrawMax) {
+      return NextResponse.json(
+        {
+          error: `Withdrawal amount must be between ${CREDIT_LIMITS.withdrawMin.toLocaleString()} and ${CREDIT_LIMITS.withdrawMax.toLocaleString()} Credits at once.`,
+        },
+        { status: 400 }
+      );
+    }
+
     if (method !== 'MTN MoMo') {
       return NextResponse.json(
         { error: 'Only MTN MoMo withdrawals are supported.' },

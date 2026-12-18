@@ -85,7 +85,7 @@ export function ShareHub({ isOpen, onClose, post }: ShareHubProps) {
     if (isDownloading) return;
     
     // Determine asset source
-    const assetUrl = post.videoUrl || post.image || post.user.avatar;
+    const assetUrl = post.videoUrl || post.image || post.images?.[0] || post.user.avatar;
     const extension = post.videoUrl ? 'mp4' : 'jpg';
     
     triggerDownloadWithAd(post.videoUrl ? 'video' : 'photo', async () => {

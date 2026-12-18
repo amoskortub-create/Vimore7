@@ -24,5 +24,7 @@ export const CREDIT_LIMITS = {
   lockPostMin: 20,
   lockPostMax: 100,
   subscriptionMonthly: 500,
+  withdrawMin: 500,
+  withdrawMax: 50000,
   creditUsdRate: 0.01,
 } as const;

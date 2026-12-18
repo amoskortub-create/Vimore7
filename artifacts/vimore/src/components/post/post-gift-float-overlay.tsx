@@ -63,7 +63,7 @@ export function PostGiftFloatOverlay() {
 
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-[120] overflow-hidden flex items-center justify-center"
+      className="pointer-events-none fixed inset-0 z-[450] overflow-hidden flex items-center justify-center"
       aria-hidden="true"
     >
       {floats.map((item) => (

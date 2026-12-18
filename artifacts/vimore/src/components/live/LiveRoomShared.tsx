@@ -425,14 +425,14 @@ export function LiveOverlaysAndChat({
       {/* Golden Border Flash (Crown / Trophy / Rocket) */}
       {giftBurst && (giftBurst.isGoldenBorder ?? isGoldenBorderGift(giftBurst.giftName, giftBurst.giftEmoji)) && (
         <div
-          className="pointer-events-none fixed inset-0 z-40 border-[5px] border-amber-400/90 animate-vimore-golden-border"
+          className="pointer-events-none fixed inset-0 z-[60] border-[5px] border-amber-400/90 animate-vimore-golden-border"
           aria-hidden="true"
         />
       )}
 
       {/* Confetti Rain for Big Gifts */}
       {giftBurst && (giftBurst.isBig ?? isBigGift(giftBurst.creditCost, giftBurst.giftName, giftBurst.giftEmoji)) && (
-        <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden" aria-hidden="true">
+        <div className="pointer-events-none fixed inset-0 z-[60] overflow-hidden" aria-hidden="true">
           {CONFETTI_PIECES.map((piece) => (
             <span
               key={`${giftBurst.id}-${piece.id}`}
@@ -451,7 +451,7 @@ export function LiveOverlaysAndChat({
 
       {/* Animated Gift GIF Celebration Overlay (Video continues uninterrupted behind) */}
       {giftBurst && (
-        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center px-6">
+        <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center px-6">
           <div
             key={giftBurst.id}
             className="vimore-live-gift-float flex flex-col items-center text-center"

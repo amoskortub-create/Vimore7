@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   X,
   Gem,
@@ -66,6 +66,16 @@ export function GiftHub() {
   const [isSuccess, setIsSuccess] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const categoryScrollRef = useRef<HTMLDivElement>(null);
+  const sendingRef = useRef(false);
+
+  useEffect(() => {
+    if (isGiftHubOpen) {
+      sendingRef.current = false;
+      setIsSyncing(false);
+      setIsSuccess(false);
+      setSelectedGift(null);
+    }
+  }, [isGiftHubOpen]);
 
   const userBalance = Number(
     currentUser?.creditBalance ?? currentUser?.diamondBalance ?? 0
@@ -84,7 +94,7 @@ export function GiftHub() {
   };
 
   const handleConfirmSend = async () => {
-    if (!selectedGift || !targetUserForGift || isSyncing) return;
+    if (!selectedGift || !targetUserForGift || isSyncing || sendingRef.current) return;
     if (userBalance < selectedGift.cost) {
       toast({
         variant: "destructive",
@@ -94,30 +104,25 @@ export function GiftHub() {
       return;
     }
 
+    const giftToSend = selectedGift;
+    sendingRef.current = true;
     setIsSyncing(true);
     triggerHaptic(30);
+    setIsSuccess(false);
+    setSelectedGift(null);
+    closeGiftHub();
+
     try {
-      await processGiftTransaction(selectedGift.cost, {
-        itemId: selectedGift.id,
-        itemName: selectedGift.name,
-        giftEmoji: selectedGift.emoji,
+      await processGiftTransaction(giftToSend.cost, {
+        itemId: giftToSend.id,
+        itemName: giftToSend.name,
+        giftEmoji: giftToSend.emoji,
       });
-      if (liveGiftContext?.liveId) {
-        setSelectedGift(null);
-        closeGiftHub();
-        return;
-      }
-      setIsSuccess(true);
       triggerHaptic(100);
-      setTimeout(() => {
-        setIsSuccess(false);
-        setSelectedGift(null);
-        closeGiftHub();
-      }, 2000);
     } catch (e: any) {
       toast({ variant: "destructive", title: "Gift Failed", description: e.message });
     } finally {
-      setIsSyncing(false);
+      sendingRef.current = false;
     }
   };
 

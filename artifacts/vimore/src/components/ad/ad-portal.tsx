@@ -91,12 +91,6 @@ export function AdPortal() {
     return () => clearInterval(timer);
   }, [isAdPortalOpen, adDuration]);
 
-  useEffect(() => {
-    if (isAdPortalOpen && timeLeft === 0) {
-      onAdComplete();
-    }
-  }, [timeLeft, isAdPortalOpen, onAdComplete]);
-
   if (!isAdPortalOpen) return null;
 
   const progressPct = Math.min(100, Math.max(0, ((adDuration - timeLeft) / adDuration) * 100));
@@ -116,20 +110,23 @@ export function AdPortal() {
           <div className="flex flex-col min-w-0">
             <h2 className="text-sm font-black italic uppercase tracking-widest text-white">Sponsored</h2>
             <span className="text-[10px] font-bold text-white/50 uppercase tracking-widest truncate">
-              ViMore Ad — Download unlocks in {timeLeft}s
+              {timeLeft > 0
+                ? `ViMore Ad — Download unlocks in ${timeLeft}s`
+                : 'Ad complete — Tap Download Now to save'}
             </span>
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {timeLeft === 0 && (
             <Button
-              className="bg-primary text-white font-black uppercase text-[10px] tracking-widest rounded-full px-5 h-10 shadow-lg shadow-primary/30 animate-in zoom-in duration-300"
+              type="button"
+              className="bg-emerald-500 hover:bg-emerald-400 text-black font-black uppercase text-[10px] tracking-widest rounded-full px-5 h-10 shadow-lg shadow-emerald-500/30 animate-in zoom-in duration-300"
               onClick={() => {
                 triggerHaptic(30);
                 onAdComplete();
               }}
             >
-              Continue Download
+              Download Now
             </Button>
           )}
           <Button
@@ -221,20 +218,51 @@ export function AdPortal() {
               <Zap className="h-12 w-12 text-primary animate-pulse" />
             </div>
             <div className="space-y-2">
-              <h3 className="text-2xl font-black italic uppercase tracking-tighter text-white">Preparing Download</h3>
-              <p className="text-sm text-white/50">Your download will be ready in {timeLeft}s</p>
+              <h3 className="text-2xl font-black italic uppercase tracking-tighter text-white">
+                {timeLeft > 0 ? 'Preparing Download' : 'Download Ready'}
+              </h3>
+              <p className="text-sm text-white/50">
+                {timeLeft > 0
+                  ? `Your download will be ready in ${timeLeft}s`
+                  : 'Your file is unlocked and ready to save.'}
+              </p>
             </div>
+            {timeLeft === 0 && (
+              <Button
+                type="button"
+                className="bg-emerald-500 hover:bg-emerald-400 text-black font-black uppercase text-xs tracking-widest rounded-full px-8 h-12 shadow-xl shadow-emerald-500/30"
+                onClick={() => {
+                  triggerHaptic(30);
+                  onAdComplete();
+                }}
+              >
+                Download Now
+              </Button>
+            )}
           </div>
         )}
       </main>
 
-      <footer className="h-14 px-6 flex items-center justify-center bg-black/40 border-t border-white/5 shrink-0 relative z-[1010]">
-        <div className="w-full max-w-xs bg-white/10 rounded-full h-1.5 overflow-hidden">
-          <div
-            className="h-full bg-primary rounded-full transition-all duration-1000"
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
+      <footer className="h-16 px-6 flex items-center justify-center bg-black/60 border-t border-white/5 shrink-0 relative z-[1010]">
+        {timeLeft === 0 ? (
+          <Button
+            type="button"
+            className="w-full max-w-sm h-11 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black font-black uppercase text-xs tracking-widest shadow-lg shadow-emerald-500/25"
+            onClick={() => {
+              triggerHaptic(30);
+              onAdComplete();
+            }}
+          >
+            Download Now
+          </Button>
+        ) : (
+          <div className="w-full max-w-xs bg-white/10 rounded-full h-1.5 overflow-hidden">
+            <div
+              className="h-full bg-primary rounded-full transition-all duration-1000"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        )}
       </footer>
     </div>
   );

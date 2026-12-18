@@ -4108,6 +4108,8 @@ export function PostProvider({ children }: { children: ReactNode }) {
           : null
       );
     }
+    setIsGiftHubOpenState(false);
+    setLiveGiftContextState(null);
     if (liveGiftContext?.onSuccess) {
       liveGiftContext.onSuccess(data);
     } else {

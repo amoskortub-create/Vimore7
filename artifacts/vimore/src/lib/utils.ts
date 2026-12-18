@@ -32,10 +32,62 @@ export function formatBytes(bytes: number, decimals = 1): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
 }
 
+function toDirectDownloadUrl(rawUrl: string, filename: string): { url: string; isSameOrigin: boolean } {
+  let normalized = rawUrl.trim();
+  const appwriteMatch = normalized.match(/\/storage\/buckets\/([^/]+)\/files\/([^/?]+)/);
+  if (appwriteMatch) {
+    normalized = `/api/file/${encodeURIComponent(appwriteMatch[1])}/${encodeURIComponent(appwriteMatch[2])}`;
+  }
+  try {
+    const parsed = new URL(normalized, window.location.origin);
+    const isSameOrigin = parsed.origin === window.location.origin;
+    if (isSameOrigin && parsed.pathname.startsWith('/api/file/')) {
+      parsed.searchParams.delete('width');
+      parsed.searchParams.delete('height');
+      parsed.searchParams.delete('quality');
+      parsed.searchParams.delete('output');
+      parsed.searchParams.set('download', '1');
+      if (filename) parsed.searchParams.set('filename', filename);
+    }
+    return { url: parsed.toString(), isSameOrigin };
+  } catch {
+    return { url: normalized, isSameOrigin: normalized.startsWith('/') };
+  }
+}
+
 export async function saveFileToDevice(url: string, filename: string): Promise<void> {
   if (typeof window === "undefined" || !url) return;
+  const lower = url.trim().toLowerCase();
+  if (lower.startsWith("blob:") || lower.startsWith("data:")) {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    return;
+  }
+
+  const { url: downloadUrl, isSameOrigin } = toDirectDownloadUrl(url, filename);
+  const isCapacitorNative = Boolean((window as any).Capacitor?.isNativePlatform?.());
+
+  if (isSameOrigin) {
+    if (isCapacitorNative) {
+      const opened = window.open(downloadUrl, "_system");
+      if (opened) return;
+    }
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = filename;
+    link.rel = "noopener noreferrer";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    return;
+  }
+
   try {
-    const response = await fetch(url);
+    const response = await fetch(downloadUrl);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
     const objectUrl = URL.createObjectURL(blob);
@@ -48,7 +100,7 @@ export async function saveFileToDevice(url: string, filename: string): Promise<v
     setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
   } catch {
     const link = document.createElement("a");
-    link.href = url;
+    link.href = downloadUrl;
     link.download = filename;
     link.target = "_blank";
     link.rel = "noopener noreferrer";

@@ -89,10 +89,14 @@ async function handleFileRequest(
   }
 
   const sp = new URLSearchParams(req.nextUrl.searchParams.toString());
+  const isDownload = sp.get('download') === '1' || sp.get('download') === 'true';
+  const requestedFilename = sp.get('filename') || '';
   sp.delete('media_type');
   sp.delete('download');
+  sp.delete('filename');
   const hasPreview =
-    sp.has('width') || sp.has('height') || sp.has('quality') || sp.has('output');
+    !isDownload &&
+    (sp.has('width') || sp.has('height') || sp.has('quality') || sp.has('output'));
   const endpointKind = hasPreview ? 'preview' : 'view';
   const qs = sp.toString();
 
@@ -157,6 +161,12 @@ async function handleFileRequest(
     if (etag) headers.set('ETag', etag);
     const lastModified = upstream.headers.get('last-modified');
     if (lastModified) headers.set('Last-Modified', lastModified);
+    if (isDownload) {
+      const safeName = (requestedFilename || fileId)
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .slice(0, 120) || 'vimore_file';
+      headers.set('Content-Disposition', `attachment; filename="${safeName}"`);
+    }
     applyPublicFileCors(headers, isPrivateReceiptBucket);
 
     if (upstream.status === 416) {

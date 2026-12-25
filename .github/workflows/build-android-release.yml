@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -56,7 +56,7 @@ jobs:
             echo "Missing GitHub Actions secret: RELEASE_KEYSTORE_BASE64" >&2
             exit 1
           fi
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > app/newkeystore.jks
 
       - name: Build signed APK and AAB
         working-directory: artifacts/vimore/android
@@ -71,7 +71,9 @@ jobs:
         run: |
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
           test -n "$APKSIGNER"
-          "$APKSIGNER" verify --verbose app/build/outputs/apk/release/app-release.apk
+          APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
+          test -n "$APK"
+          "$APKSIGNER" verify --verbose "$APK"
 
       - name: Verify AAB signature
         working-directory: artifacts/vimore/android
@@ -84,7 +86,27 @@ jobs:
         with:
           name: vimore-signed-android-release
           path: |
-            artifacts/vimore/android/app/build/outputs/apk/release/app-release.apk
+            artifacts/vimore/android/app/build/outputs/apk/release/*.apk
             artifacts/vimore/android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 30
+
+      - name: Replace download-page APK
+        run: |
+          set -euo pipefail
+          APK="$(find artifacts/vimore/android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
+          test -n "$APK"
+          cp "$APK" artifacts/vimore/public/downloads/vimore.apk
+
+      - name: Commit updated download APK
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- artifacts/vimore/public/downloads/vimore.apk; then
+            echo "Download APK is unchanged."
+            exit 0
+          fi
+          git add artifacts/vimore/public/downloads/vimore.apk
+          git commit -m "chore(android): update download APK"
+          git push

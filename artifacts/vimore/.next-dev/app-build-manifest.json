@@ -26,10 +26,15 @@
       "static/chunks/main-app.js",
       "static/chunks/app/api/[...path]/route.js"
     ],
-    "/downloads/page": [
+    "/messages/loading": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/downloads/page.js"
+      "static/chunks/app/messages/loading.js"
+    ],
+    "/messages/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/messages/page.js"
     ]
   }
 }

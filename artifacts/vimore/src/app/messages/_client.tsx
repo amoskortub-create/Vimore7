@@ -66,14 +66,14 @@ function MessagesInner() {
   return (
     <BiometricGate title="Direct Messages">
       <div className="h-[100dvh] bg-background flex justify-center overflow-hidden">
-        <div className="max-w-[1440px] w-full grid grid-cols-1 md:grid-cols-[280px_1fr] h-full overflow-hidden">
-          <aside className="hidden md:block border-r border-primary/5 bg-white dark:bg-card h-full">
+        <div className="max-w-[1440px] w-full grid grid-cols-1 md:grid-cols-[280px_1fr] grid-rows-[minmax(0,1fr)] h-full min-h-0 overflow-hidden">
+          <aside className="hidden md:block border-r border-primary/5 bg-white dark:bg-card h-full min-h-0">
             <div className="sticky top-0 h-full">
               <MainNav />
             </div>
           </aside>
 
-          <main className="relative flex flex-col bg-white dark:bg-[#0a0a0f] h-full overflow-hidden">
+          <main className="relative flex flex-col bg-white dark:bg-[#0a0a0f] h-full min-h-0 overflow-hidden">
             {isOffline && (
               <div className="w-full bg-amber-500/10 border-b border-amber-500/20 px-4 py-2 flex items-center justify-center gap-2 shrink-0">
                 <WifiOff className="h-3.5 w-3.5 text-amber-500 shrink-0" />
@@ -81,9 +81,9 @@ function MessagesInner() {
               </div>
             )}
 
-            <div className="flex-1 grid grid-cols-1 lg:grid-cols-[380px_1fr] min-h-0 overflow-hidden">
+            <div className="flex-1 grid grid-cols-1 lg:grid-cols-[380px_1fr] grid-rows-[minmax(0,1fr)] min-h-0 overflow-hidden">
               <div className={cn(
-                "h-full border-r border-primary/5 dark:border-white/5 flex flex-col transition-all duration-300 min-h-0",
+                "h-full border-r border-primary/5 dark:border-white/5 flex flex-col transition-all duration-300 min-h-0 overflow-hidden",
                 showMobileChat ? "hidden lg:flex" : "flex"
               )}>
                 <ChatList 
@@ -93,12 +93,12 @@ function MessagesInner() {
               </div>
 
               <div className={cn(
-                "h-full flex flex-col relative transition-all duration-300 min-h-0",
+                "h-full flex flex-col relative transition-all duration-300 min-h-0 overflow-hidden",
                 !showMobileChat ? "hidden lg:flex" : "flex"
               )}>
                 <DiagnosticErrorBoundary title="Chat Hub">
                   {selectedContact ? (
-                    <div className="relative h-full flex flex-col min-0">
+                    <div className="relative h-full flex flex-col min-h-0 overflow-hidden">
                       <ChatWindow 
                         contact={selectedContact} 
                         onBack={() => { setSelectedChatId(null); setContextChatId(null); }} 

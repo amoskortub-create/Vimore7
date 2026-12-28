@@ -478,9 +478,19 @@ export function GoLiveModal() {
 
       {/* Go LIVE Studio Setup Modal — Responsive Mobile-Safe Fit */}
       <Dialog open={isGoLiveModalOpen && !enteringLiveUrl} onOpenChange={(o) => !o && !enteringLiveUrl && closeGoLiveModal()}>
-        <DialogContent className="w-[calc(100vw-1rem)] sm:w-full max-w-lg max-h-[90dvh] overflow-y-auto overflow-x-hidden flex flex-col gap-0 rounded-3xl border-white/10 bg-[#0b0d14] text-white p-0 [&>button:last-child]:hidden">
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-full max-w-lg max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-hidden flex flex-col gap-0 rounded-2xl sm:rounded-3xl border-white/10 bg-[#0b0d14] text-white p-0 [&>button:last-child]:hidden shadow-2xl">
+          <button
+            type="button"
+            onClick={closeGoLiveModal}
+            aria-label="Close LIVE setup"
+            className="absolute top-2.5 right-2.5 z-20 flex h-9 w-9 items-center justify-center rounded-full bg-black/65 backdrop-blur-sm text-white hover:bg-black/85 shadow-md"
+          >
+            <X className="h-4 w-4" />
+          </button>
+
+          <div className="flex-1 min-h-0 w-full max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch]">
           {/* Camera Preview Header */}
-          <div className="relative h-44 sm:h-52 w-full shrink-0 overflow-hidden bg-black">
+          <div className="relative h-32 min-[380px]:h-36 sm:h-52 w-full shrink-0 overflow-hidden bg-black">
             <video
               ref={previewVideoRef}
               muted
@@ -522,18 +532,10 @@ export function GoLiveModal() {
                 Super Admin
               </div>
             )}
-            <button
-              type="button"
-              onClick={closeGoLiveModal}
-              aria-label="Close LIVE setup"
-              className="absolute top-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
-            >
-              <X className="h-4 w-4" />
-            </button>
           </div>
 
           {/* Setup Form */}
-          <div className="w-full min-w-0 box-border space-y-3.5 px-4 sm:px-5 pb-5 pt-2">
+          <div className="w-full min-w-0 box-border space-y-3.5 px-4 sm:px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2">
             <div className="min-w-0 w-full">
               <Label className="text-[11px] font-black uppercase tracking-widest text-white/60">
                 LIVE Title
@@ -679,6 +681,7 @@ export function GoLiveModal() {
                 </span>
               )}
             </Button>
+          </div>
           </div>
         </DialogContent>
       </Dialog>

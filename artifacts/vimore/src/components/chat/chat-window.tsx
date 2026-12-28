@@ -540,14 +540,14 @@ export function ChatWindow({ contact, onBack }: ChatWindowProps) {
   const contactLastSeenAt = !isCluster ? (contact as Connection).lastSeenAt : null;
 
   return (
-    <div className="flex flex-1 min-h-0 bg-[#F0F2F5] dark:bg-[#080808] relative overflow-hidden">
+    <div className="flex flex-row h-full min-h-0 w-full bg-[#F0F2F5] dark:bg-[#080808] relative overflow-hidden">
       {isAdmin && (
         <>
           <input ref={logoEditRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={handleLogoEdit} />
           <input ref={coverEditRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={handleCoverEdit} />
         </>
       )}
-      <div className="flex flex-col flex-1 min-h-0 relative overflow-hidden">
+      <div className="flex flex-col flex-1 min-w-0 h-full min-h-0 relative overflow-hidden">
         <header className="h-[76px] px-4 sm:px-6 flex items-center justify-between bg-white dark:bg-card border-b border-primary/5 shrink-0 z-20 shadow-sm">
           <div className="flex items-center gap-3 min-w-0">
             <Button variant="ghost" size="icon" className="lg:hidden rounded-full h-10 w-10 -ml-2" onClick={onBack}><ArrowLeft className="h-6 w-6" /></Button>
@@ -653,7 +653,7 @@ export function ChatWindow({ contact, onBack }: ChatWindowProps) {
           </div>
         )}
 
-        <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto p-4 sm:p-8 space-y-8 scroll-smooth" style={{ backgroundImage: 'radial-gradient(circle at 2px 2px, rgba(153, 64, 22, 0.03) 1px, transparent 0)', backgroundSize: '24px 24px' }}>
+        <div ref={scrollRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-8 space-y-8 scroll-smooth" style={{ backgroundImage: 'radial-gradient(circle at 2px 2px, rgba(153, 64, 22, 0.03) 1px, transparent 0)', backgroundSize: '24px 24px' }}>
           {isRequest && (
             <div className="max-w-md mx-auto p-6 bg-white dark:bg-card border border-primary/10 rounded-[2rem] text-center space-y-4 animate-in zoom-in-95 duration-500 shadow-xl">
               <div className="h-16 w-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto text-primary">
@@ -800,7 +800,7 @@ export function ChatWindow({ contact, onBack }: ChatWindowProps) {
         )}
       </div>
 
-      <aside className={cn("h-full bg-white dark:bg-card border-l border-primary/5 transition-all duration-500 overflow-hidden flex flex-col shrink-0 relative z-30", showVault ? "w-full sm:w-[360px] opacity-100 translate-x-0" : "w-0 opacity-0 translate-x-full")}>
+      <aside className={cn("h-full bg-white dark:bg-card border-l border-primary/5 transition-all duration-500 overflow-hidden flex flex-col shrink-0 relative z-30", showVault ? "max-sm:absolute max-sm:inset-y-0 max-sm:right-0 w-full sm:w-[360px] opacity-100 translate-x-0" : "w-0 opacity-0 translate-x-full pointer-events-none")}>
         <div className="p-6 border-b border-primary/5 flex items-center justify-between shrink-0 bg-white/80 dark:bg-card/80 backdrop-blur-md">
           <div className="flex items-center gap-3">
             <div className="h-9 w-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary">{isCluster ? <Bookmark className="h-5 w-5" /> : <InfoIcon className="h-5 w-5" />}</div>
